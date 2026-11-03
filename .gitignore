@@ -39,6 +39,19 @@ miniprogram/project.private.config.json
 miniprogram/.miniprogram/
 miniprogram/miniprogram_npm/
 
+# ---------------- 环境变量与凭据 ----------------
+# compose / 本地启动用的真实口令只放 .env，不入库
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# 本机 MySQL / Redis 连接信息（application.yml 的 dev,local profile 会加载它）
+# 模板 application-local.example.yml 保留，真实文件只留在本机
+backend/config/application-local.yml
+backend/config/application-local.*.yml
+!backend/config/application-local.example.yml
+
 # ---------------- 运行与上传目录 ----------------
 logs/
 upload/
@@ -49,3 +62,14 @@ temp/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# ---------------- 本地草稿（仅本地维护，不入库、不被其他文档引用） ----------------
+docs/选课全链路落地文档.md
+docs/选课机制改造方案-志愿抽签.md
+
+# ---------------- 截图工具（tools/screenshot） ----------------
+# 只提交 capture.js / make-gif.js 等脚本与 config.example.json，
+# 本地配置含演示密码、raw/ 为逐帧 PNG（体积大），均不入库
+tools/screenshot/config.json
+tools/screenshot/raw/
+tools/screenshot/node_modules/

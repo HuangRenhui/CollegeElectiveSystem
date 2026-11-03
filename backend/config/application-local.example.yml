@@ -1,0 +1,27 @@
+# =====================================================================
+#  本机连接信息模板
+#
+#  用法：复制本文件为同目录下的 application-local.yml，填入真实地址与口令。
+#       application-local.yml 已被 .gitignore 忽略，不会进入版本库。
+#
+#  加载方式：application.yml 中 spring.profiles.active=dev,local，
+#           Spring Boot 会从 ./config/ 读取 profile 为 local 的配置文件，
+#           启动目录需为 backend/（scripts/start-backend.bat 已满足）。
+#
+#  优先级：profile 专属配置 > application-dev.yml 的默认值；
+#         环境变量（SPRING_DATASOURCE_* / SPRING_DATA_REDIS_*）仍然最高，
+#         便于 CI 或容器部署时整体覆盖。
+# =====================================================================
+spring:
+  datasource:
+    # 示例：jdbc:mysql://127.0.0.1:3306/college_elective?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true
+    url: jdbc:mysql://127.0.0.1:3306/college_elective?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false&rewriteBatchedStatements=true
+    username: root
+    password: ""
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      database: 0
+      password: ""
+      timeout: 5000ms

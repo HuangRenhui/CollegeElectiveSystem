@@ -1,8 +1,7 @@
 server:
   port: 8080
-  # 优雅停机：发布时不再直接切断进行中的请求。
-  # 选课链路是「Redis 预占 → 数据库提交」两段式，请求被硬断会留下预占未归还，
-  # 只能等人数同步任务兜底（最长 5 分钟），这段时间内该课程余量是偏小的。
+  # 优雅停机：发布时不再直接切断进行中的请求，
+  # 避免抽签落库或退选事务在中途被打断。
   shutdown: graceful
   servlet:
     context-path: /api
@@ -13,7 +12,7 @@ server:
     threads:
       # 与数据库连接池上限保持约 2:1 的比例。
       # 原值 500 而连接池仅 100，多出来的 400 个线程只会阻塞在获取连接上，
-      # 既占内存又把「排队」这个信号从线程池转移到了看不见的连接池超时里
+      # 既占内存又会把压力隐藏成看不见的连接池超时
       max: 200
       min-spare: 50
     max-connections: 10000
@@ -26,7 +25,9 @@ spring:
   lifecycle:
     timeout-per-shutdown-phase: 30s
   profiles:
-    active: dev
+    # local：本机连接信息（backend/config/application-local.yml，已被 .gitignore 忽略）。
+    # 该文件不存在时 Spring Boot 静默跳过，其他人仍按 application-dev.yml 的默认值启动。
+    active: dev,local
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: GMT+8
@@ -78,28 +79,42 @@ elective:
     header: Authorization
     prefix: "Bearer "
   selection:
-    # 单个学生可选的学分上限（用于选课校验）
+    # 单个学生可选的学分上限（志愿填报与教务代选共用）
     max-credit: 30
-    # 单次选课请求的分布式锁等待时间（毫秒）
-    lock-wait-millis: 300
-    # 是否开启选课开关（管理员可动态关闭）
+    # 志愿填报开关；运行期还可由管理员通过 elective:selection:switch 关闭
     enabled: true
-    # ---------- 一致性兜底任务 ----------
-    # 是否启用「人数/缓存同步」定时任务。出问题时改配置即可停用，无需改代码重新构建
-    sync-enabled: true
-    # 选课通道开启时是否跳过本轮同步。默认 false；
-    # 开学选课高峰等敏感时段建议临时置为 true，彻底避免同步任务与选课争抢回源锁
-    sync-skip-when-open: false
-    # ---------- 选课排队（高峰期削峰，默认关闭） ----------
-    # 是否启用排队。关闭时选课链路与原先完全一致，无任何额外开销
-    queue-enabled: false
-    # 每秒放行名额，即高峰期最大并发准入速率。
-    # 建议不超过数据库连接池容量的 1/2，避免放行速度本身打满连接池
-    queue-per-second: 50
-    # 单课程最大排队人数，超出直接拒绝，防止无限堆积
-    queue-max-size: 5000
-    # 排队令牌有效期（秒），超时未完成选课需重新取号
-    queue-token-ttl-seconds: 120
+  # ---------- 志愿填报 + 抽签 ----------
+  lottery:
+    # 总开关：紧急回退时可置 false，学生端会提示「抽签功能已关闭」
+    enabled: true
+    # 学生权重策略：RANDOM 纯随机 / POINTS 点数优先 / MIXED 点数 → 已获学分 → 随机
+    # 注意：投档维度始终是「学生」，策略只决定学生之间的排序键
+    weight-strategy: MIXED
+    # 是否强制接受调剂（true 时前端按钮置为选中且不可改，落库恒为 1）
+    force-adjust: true
+    # 每轮最多志愿数
+    max-wishes: 8
+    # 每轮可投入点数总额度（中签才扣，未中不扣）
+    points-budget: 100
+    # 最低开课人数：志愿数低于该值的课程不参与本轮投档。
+    # 生产建议 15；默认 0 是为了让试点/演示数据不被「全部停开」误伤
+    min-open-wish-count: 0
+    # 热度快照缓存时长（秒）。刻意滞后，压制「全员避开同一批课」的羊群效应
+    hot-cache-seconds: 7200
+    # 热度分档阈值（按「填报人数 / 名额」计算），不同学校供需差异大，需按学期校准
+    hot-threshold-medium: 1.0
+    hot-threshold-high: 2.0
+    hot-threshold-extreme: 4.0
+    # 抽签单写者锁持有时长（秒），需覆盖一次全量批算的最长耗时
+    draw-lock-seconds: 600
+    # 结果明细保留天数：批次汇总与输入快照长期保留，明细到期清理（<=0 永久保留）
+    result-retention-days: 730
+    # 抽签输入快照保留天数：复算与申诉证据，应明显长于明细（<=0 永久保留）
+    snapshot-retention-days: 1825
+    # 保留期清理任务执行时刻（默认每天 03:30，避开选课与抽签高峰）
+    retention-cron: "0 30 3 * * ?"
+    # AUTO 模式的自动推进不在配置里轮询：按填报截止时间一次性排期，
+    # 由 LotteryAutoAdvanceJob 在启动与时间线变更时重排
   # ---------- 邮件通知（选课成功 / 成绩发布）----------
   # 全部参数集中于此，由 MailConfig 显式创建 JavaMailSenderImpl。
   # 未配置 host 时不会注册 JavaMailSender，邮件通知静默降级，不影响启动与主流程。

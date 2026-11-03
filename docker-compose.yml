@@ -4,7 +4,8 @@ services:
     container_name: elective-mysql
     restart: unless-stopped
     environment:
-      MYSQL_ROOT_PASSWORD: root123456
+      # 口令一律从 .env（已被 .gitignore 忽略）注入，禁止写死在仓库里
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: college_elective
       TZ: Asia/Shanghai
     command:
@@ -19,7 +20,8 @@ services:
       - ./backend/src/main/resources/db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
       - ./backend/src/main/resources/db/data.sql:/docker-entrypoint-initdb.d/02-data.sql:ro
     healthcheck:
-      test: [ "CMD", "mysqladmin", "ping", "-h", "localhost", "-uroot", "-proot123456" ]
+      # $$ 交给容器内 shell 展开，避免 compose 在宿主机提前插值
+      test: [ "CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p\"$$MYSQL_ROOT_PASSWORD\" --silent" ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -28,13 +30,16 @@ services:
     image: redis:7.2-alpine
     container_name: elective-redis
     restart: unless-stopped
-    command: [ "redis-server", "--appendonly", "yes", "--requirepass", "redis123456" ]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+    command: [ "redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}" ]
     ports:
       - "6379:6379"
     volumes:
       - redis-data:/data
     healthcheck:
-      test: [ "CMD", "redis-cli", "-a", "redis123456", "ping" ]
+      # $$ 交给容器内 shell 展开；--no-auth-warning 避免口令出现在容器日志里
+      test: [ "CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG" ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -54,11 +59,12 @@ services:
       SPRING_PROFILES_ACTIVE: prod
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/college_elective?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
-      SPRING_DATASOURCE_PASSWORD: root123456
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD in .env}
       SPRING_DATA_REDIS_HOST: redis
       SPRING_DATA_REDIS_PORT: 6379
-      SPRING_DATA_REDIS_PASSWORD: redis123456
-      JWT_SECRET: CollegeElectiveSystemSecretKeyForJwtTokenMustBeLongEnough2026
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      # 必须与 .env 中一致，且长度 >= 32 字节（openssl rand -base64 48 生成）
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
     ports:
       - "8080:8080"
     # 与 Dockerfile 中的探活保持一致：/api/v3/api-docs 在 prod 已关闭，不能用它探活
