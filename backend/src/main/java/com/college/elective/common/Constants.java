@@ -20,6 +20,23 @@ public final class Constants {
     public static final Integer STATUS_DISABLED = 0;
     public static final Integer STATUS_ENABLED = 1;
 
+    /** 新建账号 / 批量重置密码使用的默认密码（与新增学生、教师的初始密码保持一致） */
+    public static final String DEFAULT_PASSWORD = "123456";
+
+    // ------------------------------ 登录失败锁定 ------------------------------
+    /** 同一「账号 + 来源IP」的失败次数上限 */
+    public static final int MAX_LOGIN_FAIL = 5;
+    /**
+     * 同一来源 IP 的失败次数上限（跨账号累计）。
+     *
+     * <p>单个账号的失败计数带 IP 后，攻击者仍可换个账号继续撞库：
+     * 每对「账号+IP」都只有 1 次失败，永远触不到阈值。
+     * 因此额外按来源 IP 累计，超过本阈值即整体拒绝。</p>
+     */
+    public static final int MAX_LOGIN_FAIL_PER_IP = 30;
+    /** 登录失败锁定时长（分钟），失败计数 Key 的 TTL 与此一致 */
+    public static final long LOGIN_LOCK_MINUTES = 15L;
+
     // ------------------------------ 课程 ------------------------------
     /** 课程类型：必修 */
     public static final String COURSE_TYPE_REQUIRED = "REQUIRED";
@@ -43,6 +60,37 @@ public final class Constants {
     /** 已修完 */
     public static final Integer SELECTION_FINISHED = 2;
 
+    /** 选课方式：学生自主选课 */
+    public static final Integer SELECT_TYPE_NORMAL = 1;
+    /** 选课方式：管理员代选 */
+    public static final Integer SELECT_TYPE_ADMIN = 2;
+    /** 选课方式：抽签中签 */
+    public static final Integer SELECT_TYPE_LOTTERY = 3;
+    /** 选课方式：调剂中签 */
+    public static final Integer SELECT_TYPE_ADJUST = 4;
+    /** 非抽签记录（或未参与抽签）的轮次值 */
+    public static final int LOTTERY_ROUND_NONE = 0;
+    /** R1 中签记录：允许退选 */
+    public static final int DROP_UNLOCKED = 0;
+    /** R2 中签记录：最终结果，禁止退选 */
+    public static final int DROP_LOCKED = 1;
+
+    // ------------------------------ 抽签未中原因 ------------------------------
+    /** 名额已满 */
+    public static final String WISH_REASON_CAPACITY_FULL = "CAPACITY_FULL";
+    /** 与已占用时段（已选/已中签）冲突 */
+    public static final String WISH_REASON_TIME_CONFLICT = "TIME_CONFLICT";
+    /** 超出本学期学分上限 */
+    public static final String WISH_REASON_CREDIT_FULL = "CREDIT_FULL";
+    /** 不满足选课资格（当前仅校验课程状态与学期归属） */
+    public static final String WISH_REASON_NOT_ELIGIBLE = "NOT_ELIGIBLE";
+    /** 未达最低开课人数，本轮停开 */
+    public static final String WISH_REASON_COURSE_CANCELLED = "COURSE_CANCELLED";
+    /** 指定志愿中签 */
+    public static final String WISH_REASON_HIT = "HIT";
+    /** 调剂中签（未填报的课程） */
+    public static final String WISH_REASON_ADJUST = "ADJUST";
+
     // ------------------------------ 成绩 ------------------------------
     /** 成绩草稿 */
     public static final Integer GRADE_STATUS_DRAFT = 0;
@@ -50,6 +98,11 @@ public final class Constants {
     public static final Integer GRADE_STATUS_PUBLISHED = 1;
     /** 成绩已归档 */
     public static final Integer GRADE_STATUS_ARCHIVED = 2;
+
+    /** 成绩更正：撤回该生发布（已发布 → 草稿） */
+    public static final String GRADE_CHANGE_REVOKE = "REVOKE";
+    /** 成绩更正：更正后重新发布（草稿 → 已发布） */
+    public static final String GRADE_CHANGE_PUBLISH = "PUBLISH";
 
     /** 及格线 */
     public static final double PASS_SCORE = 60.0;

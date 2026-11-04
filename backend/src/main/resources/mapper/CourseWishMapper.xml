@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.college.elective.mapper.CourseWishMapper">
+
+    <select id="selectWishDetails" resultType="com.college.elective.entity.CourseWish">
+        SELECT w.id,
+        w.semester_id,
+        w.student_id,
+        w.course_id,
+        w.round_no,
+        w.priority,
+        w.points,
+        w.accept_adjust,
+        w.create_time,
+        w.update_time,
+        c.course_code   AS courseCode,
+        c.course_name   AS courseName,
+        c.course_type   AS courseType,
+        c.credit        AS credit,
+        c.max_capacity  AS maxCapacity,
+        tu.real_name    AS teacherName
+        FROM course_wish w
+        INNER JOIN course c ON c.id = w.course_id AND c.deleted = 0
+        LEFT JOIN teacher t ON t.id = c.teacher_id AND t.deleted = 0
+        LEFT JOIN sys_user tu ON tu.id = t.user_id AND tu.deleted = 0
+        WHERE w.deleted = 0
+        AND w.semester_id = #{semesterId}
+        AND w.round_no = #{roundNo}
+        <if test="studentId != null">
+            AND w.student_id = #{studentId}
+        </if>
+        ORDER BY w.priority ASC, w.id ASC
+    </select>
+
+    <select id="countByCourse" resultType="com.college.elective.vo.CourseWishCountVO">
+        SELECT w.course_id AS courseId,
+        COUNT(*)          AS wishCount,
+        c.max_capacity    AS capacity,
+        c.course_type     AS courseType
+        FROM course_wish w
+        INNER JOIN course c ON c.id = w.course_id AND c.deleted = 0
+        WHERE w.deleted = 0
+        AND w.semester_id = #{semesterId}
+        AND w.round_no = #{roundNo}
+        <if test="courseIds != null and courseIds.size() > 0">
+            AND w.course_id IN
+            <foreach collection="courseIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+        GROUP BY w.course_id, c.max_capacity, c.course_type
+    </select>
+
+    <!--
+      物理删除：唯一键不含 deleted，逻辑删除的旧行会继续占用索引，
+      导致「删掉再填回同一门课」时插入抛 Duplicate entry。
+    -->
+    <delete id="deletePhysically">
+        DELETE FROM course_wish
+        WHERE student_id = #{studentId}
+          AND semester_id = #{semesterId}
+          AND round_no = #{roundNo}
+          AND course_id = #{courseId}
+    </delete>
+
+</mapper>

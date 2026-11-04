@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.college.elective.mapper.LotteryResultMapper">
+
+    <select id="selectDetails" resultType="com.college.elective.entity.LotteryResult">
+        SELECT r.id,
+        r.batch_id,
+        r.student_id,
+        r.course_id,
+        r.wish_priority,
+        r.points,
+        r.hit,
+        r.reason,
+        r.rank_in_course,
+        c.course_name AS courseName,
+        c.course_code AS courseCode,
+        c.credit      AS credit,
+        c.course_type AS courseType
+        FROM lottery_result r
+        INNER JOIN course c ON c.id = r.course_id AND c.deleted = 0
+        WHERE r.batch_id = #{batchId}
+        <if test="studentId != null">
+            AND r.student_id = #{studentId}
+        </if>
+        ORDER BY r.student_id ASC, r.wish_priority ASC, r.id ASC
+    </select>
+
+    <!--
+      学生某学期可回看的轮次：只统计「有该学生的结果明细」且「已公布」的有效批次。
+      同一轮重跑会留下多个批次，DISTINCT 合并为一条轮次记录。
+    -->
+    <select id="selectPublishedRounds" resultType="java.lang.Integer">
+        SELECT DISTINCT b.round_no
+        FROM lottery_batch b
+        INNER JOIN lottery_result r ON r.batch_id = b.id AND r.student_id = #{studentId}
+        WHERE b.semester_id = #{semesterId}
+          AND b.deleted = 0
+          AND b.status = 'EFFECTIVE'
+          AND b.publish_time IS NOT NULL
+        ORDER BY b.round_no ASC
+    </select>
+
+    <!-- 批量写入：抽签明细只增不改，按批合并可把 60 万次往返压到 1200 次 -->
+    <insert id="insertBatch">
+        INSERT INTO lottery_result
+        (batch_id, student_id, course_id, wish_priority, points, hit, reason, rank_in_course)
+        VALUES
+        <foreach collection="list" item="item" separator=",">
+            (#{item.batchId}, #{item.studentId}, #{item.courseId},
+            #{item.wishPriority,jdbcType=INTEGER}, #{item.points,jdbcType=INTEGER},
+            #{item.hit}, #{item.reason,jdbcType=VARCHAR},
+            #{item.rankInCourse,jdbcType=INTEGER})
+        </foreach>
+    </insert>
+
+</mapper>

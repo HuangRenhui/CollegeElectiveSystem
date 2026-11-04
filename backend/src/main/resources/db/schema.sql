@@ -16,7 +16,7 @@
 --   mysql -uroot -p < schema.sql
 --
 -- 【风险提示】
---   ⚠️ 本脚本包含 DROP TABLE IF EXISTS 语句，会清空本系统 14 张表的既有数据，
+--   ⚠️ 本脚本包含 DROP TABLE IF EXISTS 语句，会清空本系统 22 张表的既有数据，
 --      但不会影响同库中其他业务表。生产环境请勿随意执行。
 --
 -- 【完整初始化顺序】
@@ -33,9 +33,17 @@ USE `college_elective`;
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
+DROP TABLE IF EXISTS `lottery_batch_snapshot`;
+DROP TABLE IF EXISTS `lottery_result`;
+DROP TABLE IF EXISTS `lottery_batch`;
+DROP TABLE IF EXISTS `course_wish`;
+DROP TABLE IF EXISTS `message_notice`;
+DROP TABLE IF EXISTS `message_subscribe`;
+DROP TABLE IF EXISTS `user_wx_bind`;
 DROP TABLE IF EXISTS `sys_log`;
 DROP TABLE IF EXISTS `course_review`;
 DROP TABLE IF EXISTS `notice`;
+DROP TABLE IF EXISTS `grade_change_log`;
 DROP TABLE IF EXISTS `course_grade`;
 DROP TABLE IF EXISTS `course_selection`;
 DROP TABLE IF EXISTS `course_schedule`;
@@ -179,6 +187,14 @@ CREATE TABLE `semester`
     `total_weeks`       INT         NOT NULL DEFAULT 20 COMMENT '总教学周数',
     `is_current`        TINYINT     NOT NULL DEFAULT 0 COMMENT '是否当前学期：0-否 1-是',
     `status`            TINYINT     NOT NULL DEFAULT 0 COMMENT '状态：0-未开始 1-选课中 2-进行中 3-已结束',
+    `selection_mode`    VARCHAR(20) NOT NULL DEFAULT 'LOTTERY' COMMENT '选课模式：本分支固定 LOTTERY-志愿抽签',
+    `lottery_phase`     VARCHAR(20) NOT NULL DEFAULT 'IDLE' COMMENT '抽签阶段：IDLE/R1_COLLECTING/R1_LOCKED/R1_DRAWING/R1_PUBLISHED/R2_COLLECTING/R2_LOCKED/R2_DRAWING/R2_PUBLISHED/CLOSED',
+    `wish_start_time`   DATETIME             DEFAULT NULL COMMENT '志愿填报开始时间',
+    `wish_end_time`     DATETIME             DEFAULT NULL COMMENT '志愿填报截止时间',
+    `publish_time`      DATETIME             DEFAULT NULL COMMENT '结果公布时间',
+    `r1_drop_deadline`  DATETIME             DEFAULT NULL COMMENT 'R1 退选截止时刻（须早于 R2 填报开始）',
+    `force_adjust`      TINYINT     NOT NULL DEFAULT 1 COMMENT '是否强制接受调剂：1-是（按钮只读）0-否',
+    `draw_mode`         VARCHAR(10) NOT NULL DEFAULT 'AUTO' COMMENT '抽签执行方式：AUTO-截止后自动出结果 MANUAL-管理员手动执行',
     `create_time`       DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time`       DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`           TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
@@ -277,7 +293,9 @@ CREATE TABLE `course_selection`
     `drop_time`   DATETIME          DEFAULT NULL COMMENT '退课时间',
     `status`      TINYINT  NOT NULL DEFAULT 1 COMMENT '状态：0-已退选 1-已选课 2-已修完',
     `score`       DECIMAL(5, 1)      DEFAULT NULL COMMENT '总评成绩（冗余，便于查询）',
-    `select_type` TINYINT  NOT NULL DEFAULT 1 COMMENT '选课方式：1-正常选课 2-管理员代选',
+    `select_type` TINYINT  NOT NULL DEFAULT 1 COMMENT '选课方式：1-正常选课 2-管理员代选 3-抽签中签 4-调剂中签',
+    `lottery_round` TINYINT NOT NULL DEFAULT 0 COMMENT '抽签轮次：0-非抽签 1-R1 2-R2',
+    `drop_locked` TINYINT  NOT NULL DEFAULT 0 COMMENT '本轮结果是否禁止退选：0-可退 1-禁退',
     `create_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`     TINYINT  NOT NULL DEFAULT 0 COMMENT '逻辑删除',
@@ -317,6 +335,50 @@ CREATE TABLE `course_grade`
     KEY `idx_course_id` (`course_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='课程成绩表';
+
+-- ---------------------------------------------------------------------
+-- 成绩更正记录表（发布后对单个学生成绩的撤回/重新发布留痕）
+--
+-- 【为什么需要独立的留痕表】
+--   全量「撤回发布」是整门课的动作，教师自己知道发生了什么；
+--   而「单个学生改分」属于成绩更正，必须能回答「谁在什么时候、
+--   因为什么、把多少分改成了多少分」，否则无法应对成绩复核。
+--   因此即使 course_grade 已经被覆盖，也要把改前/改后的分数留在这里。
+--
+-- 【与 course_selection 的关系】
+--   单生更正<b>不回退</b> course_selection.status（保持 2-已修完）：
+--   学生确实修完了课程，只是成绩在更正；若回退为 1，该课会重新出现在
+--   课表与时间冲突检测中，学生也会失去教学评价参评资格。
+-- ---------------------------------------------------------------------
+CREATE TABLE `grade_change_log`
+(
+    `id`                 BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `grade_id`           BIGINT       NOT NULL COMMENT '成绩记录ID',
+    `selection_id`       BIGINT                DEFAULT NULL COMMENT '选课记录ID',
+    `student_id`         BIGINT       NOT NULL COMMENT '学生ID',
+    `course_id`          BIGINT       NOT NULL COMMENT '课程ID',
+    `semester_id`        BIGINT                DEFAULT NULL COMMENT '学期ID',
+    `change_type`        VARCHAR(20)  NOT NULL COMMENT '变更类型：REVOKE-撤回更正 PUBLISH-更正后重新发布',
+    `before_status`      TINYINT               DEFAULT NULL COMMENT '变更前成绩状态：0-草稿 1-已发布 2-已归档',
+    `after_status`       TINYINT               DEFAULT NULL COMMENT '变更后成绩状态',
+    `before_usual_score` DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更前平时成绩',
+    `after_usual_score`  DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更后平时成绩',
+    `before_exam_score`  DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更前期末成绩',
+    `after_exam_score`   DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更后期末成绩',
+    `before_total_score` DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更前总评成绩',
+    `after_total_score`  DECIMAL(5, 1)         DEFAULT NULL COMMENT '变更后总评成绩',
+    `reason`             VARCHAR(200) NOT NULL COMMENT '更正原因',
+    `operator_id`        BIGINT                DEFAULT NULL COMMENT '操作人（sys_user.id）',
+    `operator_name`      VARCHAR(50)           DEFAULT NULL COMMENT '操作人登录账号',
+    `create_time`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time`        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`            TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_course_id` (`course_id`),
+    KEY `idx_grade_id` (`grade_id`),
+    KEY `idx_student_id` (`student_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='成绩更正记录表';
 
 -- ---------------------------------------------------------------------
 -- 课程评价表（学生评教）
@@ -474,5 +536,111 @@ CREATE TABLE `message_notice`
     KEY `idx_receiver_create` (`receiver_id`, `create_time`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='站内信表';
+
+-- ---------------------------------------------------------------------
+-- 志愿填报表（抽签模式的「意愿快照」，中签结果只写 course_selection）
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `course_wish`;
+CREATE TABLE `course_wish`
+(
+    `id`            BIGINT   NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `semester_id`   BIGINT   NOT NULL COMMENT '学期ID',
+    `student_id`    BIGINT   NOT NULL COMMENT '学生ID',
+    `course_id`     BIGINT   NOT NULL COMMENT '课程ID',
+    `round_no`      TINYINT  NOT NULL DEFAULT 1 COMMENT '轮次：1-R1 2-R2',
+    `priority`      TINYINT  NOT NULL DEFAULT 1 COMMENT '志愿序，1 为最优先',
+    `points`        INT      NOT NULL DEFAULT 0 COMMENT '投入选课点数（表达意愿强度）',
+    `accept_adjust` TINYINT  NOT NULL DEFAULT 1 COMMENT '是否接受调剂：0-否 1-是',
+    `create_time`   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time`   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`       TINYINT  NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_student_course_sem_round` (`student_id`, `course_id`, `semester_id`, `round_no`),
+    KEY `idx_course_round` (`course_id`, `semester_id`, `round_no`),
+    KEY `idx_student_round` (`student_id`, `semester_id`, `round_no`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='选课志愿填报表';
+
+-- ---------------------------------------------------------------------
+-- 抽签批次表（审计与可复现：同 seed 同输入必得同结果）
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `lottery_batch`;
+CREATE TABLE `lottery_batch`
+(
+    `id`                BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `semester_id`       BIGINT       NOT NULL COMMENT '学期ID',
+    `round_no`          INT          NOT NULL COMMENT '轮次：1-R1 2-R2',
+    `attempt_no`        INT          NOT NULL DEFAULT 1 COMMENT '同一轮的第几次抽签，从 1 开始',
+    `status`            VARCHAR(20)  NOT NULL DEFAULT 'EFFECTIVE' COMMENT 'EFFECTIVE-本次有效 SUPERSEDED-被重跑覆盖 REVERTED-已回滚',
+    `void_time`         DATETIME              DEFAULT NULL COMMENT '失效/回滚时间（有效批次为空）',
+    `void_by`           VARCHAR(50)           DEFAULT NULL COMMENT '失效/回滚操作人',
+    `void_reason`       VARCHAR(200)          DEFAULT NULL COMMENT '作废原因（重跑/回滚/重开一轮）',
+    `publish_time`      DATETIME              DEFAULT NULL COMMENT '结果公布时刻（未公布为空）',
+    `publish_by`        VARCHAR(50)           DEFAULT NULL COMMENT '结果公布操作人',
+    `seed`              VARCHAR(128) NOT NULL COMMENT '随机种子（公开，可复算）',
+    `weight_strategy`   VARCHAR(20)  NOT NULL DEFAULT 'MIXED' COMMENT '权重策略：RANDOM/POINTS/MIXED',
+    `participant_count` INT          NOT NULL DEFAULT 0 COMMENT '参与学生数',
+    `wish_count`        INT          NOT NULL DEFAULT 0 COMMENT '志愿总数',
+    `hit_count`         INT          NOT NULL DEFAULT 0 COMMENT '中签志愿数（含调剂）',
+    `satisfy_rate`      DECIMAL(5, 2)         DEFAULT NULL COMMENT '学生满足率（%）',
+    `start_time`        DATETIME     NOT NULL COMMENT '抽签开始时刻',
+    `end_time`          DATETIME     NOT NULL COMMENT '抽签结束时刻',
+    `operator`          VARCHAR(50)           DEFAULT NULL COMMENT '触发人',
+    `create_time`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time`       DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`           TINYINT      NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (`id`),
+    -- 同一轮允许多次抽签：每跑一次 attempt_no + 1，旧批次保留为历史
+    UNIQUE KEY `uk_sem_round_attempt` (`semester_id`, `round_no`, `attempt_no`),
+    KEY `idx_sem_time` (`semester_id`, `create_time`),
+    -- 明细保留期清理按批次结束时间扫描
+    KEY `idx_end_time` (`end_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='抽签批次表';
+
+-- ---------------------------------------------------------------------
+-- 抽签结果明细表（每个志愿一行，用于结果页解释与申诉）
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `lottery_result`;
+CREATE TABLE `lottery_result`
+(
+    `id`             BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `batch_id`       BIGINT      NOT NULL COMMENT '批次ID',
+    `student_id`     BIGINT      NOT NULL COMMENT '学生ID',
+    `course_id`      BIGINT      NOT NULL COMMENT '课程ID',
+    `wish_priority`  TINYINT              DEFAULT NULL COMMENT '志愿序',
+    `points`         INT                  DEFAULT NULL COMMENT '投入点数',
+    `hit`            TINYINT     NOT NULL DEFAULT 0 COMMENT '是否中签：0-未中 1-中签',
+    `reason`         VARCHAR(50)          DEFAULT NULL COMMENT '未中原因：CAPACITY_FULL/TIME_CONFLICT/CREDIT_FULL/NOT_ELIGIBLE/COURSE_CANCELLED；中签为 HIT/ADJUST',
+    `rank_in_course` INT                  DEFAULT NULL COMMENT '在该课程的投档顺位',
+    PRIMARY KEY (`id`),
+    -- 同一批次内「学生 × 课程」只能有一条结论：
+    -- 抽签重跑若未清理旧明细，唯一键会让重复写入直接失败，而不是静默产生两套结果
+    UNIQUE KEY `uk_batch_student_course` (`batch_id`, `student_id`, `course_id`),
+    KEY `idx_batch_student` (`batch_id`, `student_id`),
+    KEY `idx_batch_course` (`batch_id`, `course_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='抽签结果明细表';
+
+-- ---------------------------------------------------------------------
+-- 抽签输入快照表（审计复算：冻结本次抽签使用的课程、学生与志愿）
+-- ---------------------------------------------------------------------
+DROP TABLE IF EXISTS `lottery_batch_snapshot`;
+CREATE TABLE `lottery_batch_snapshot`
+(
+    `id`            BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `batch_id`      BIGINT      NOT NULL COMMENT '批次ID',
+    `semester_id`   BIGINT      NOT NULL COMMENT '学期ID',
+    `round_no`      INT         NOT NULL COMMENT '轮次：1-R1 2-R2',
+    `attempt_no`    INT         NOT NULL DEFAULT 1 COMMENT '同一轮的第几次抽签',
+    `content`       LONGBLOB    NOT NULL COMMENT 'gzip 压缩的抽签输入快照（JSON）',
+    `content_hash`  CHAR(64)    NOT NULL COMMENT '快照原文 SHA-256，用于完整性校验',
+    `content_size`  INT         NOT NULL DEFAULT 0 COMMENT '快照原文字节数',
+    `create_time`   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `uk_batch` (`batch_id`),
+    KEY `idx_sem_time` (`semester_id`, `create_time`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='抽签输入快照表';
 
 SET FOREIGN_KEY_CHECKS = 1;
