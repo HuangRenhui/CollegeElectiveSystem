@@ -38,6 +38,17 @@ public interface CourseScheduleMapper extends BaseMapper<CourseSchedule> {
                                                   @Param("semesterId") Long semesterId);
 
     /**
+     * 查询某学期的全部排课（抽签快照使用）。
+     *
+     * <p>抽签要在内存里对「每门课 × 每个学生」判冲突，
+     * 逐门查询会产生 N 次 IO；一次性取回整学期排课（通常数百到数千行）后纯内存比对，
+     * 是 10 万人规模能在秒级完成的前提。</p>
+     *
+     * @param semesterId 学期ID
+     */
+    List<CourseSchedule> selectBySemesterId(@Param("semesterId") Long semesterId);
+
+    /**
      * 查询指定学期内与本次排课可能冲突的既有排课记录。
      *
      * <p>一次性取出「同一教师的排课」与「同一批教室的排课」，
