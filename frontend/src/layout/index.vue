@@ -9,6 +9,9 @@
         <NavBar />
       </el-header>
 
+      <!-- 志愿填报期的中性聚合公告：只在抽签填报阶段、且角色为学生时出现 -->
+      <HotCourseTicker />
+
       <el-main class="layout__content">
         <router-view v-slot="{ Component, route }">
           <transition name="fade-transform" mode="out-in">
@@ -29,6 +32,7 @@ import { useUserStore } from '@/store/modules/user'
 import { getCurrentSemester, listNotices } from '@/api/common'
 import SidebarMenu from './components/SidebarMenu.vue'
 import NavBar from './components/NavBar.vue'
+import HotCourseTicker from '@/components/HotCourseTicker.vue'
 
 const appStore = useAppStore()
 const userStore = useUserStore()
@@ -81,6 +85,8 @@ onMounted(async () => {
     padding: 0;
     overflow-y: auto;
     background: $page-bg;
+    // 弹窗打开时会隐藏滚动条，预留槽位避免内容左右跳动
+    scrollbar-gutter: stable;
   }
 }
 </style>

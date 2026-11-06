@@ -1,6 +1,6 @@
 import request from '@/utils/request'
 
-/** 分页查询可选课程（含实时余量与学生选课状态） */
+/** 分页查询课程（含余量与已选状态，仅用于浏览；名额由抽签产生） */
 export function listCourses(params) {
   return request({ url: '/student/courses', method: 'get', params })
 }
@@ -10,34 +10,9 @@ export function getCourseDetail(id) {
   return request({ url: `/student/courses/${id}`, method: 'get' })
 }
 
-/** 选课（含重复选课校验、余量校验与上课时间冲突检测） */
-export function selectCourse(courseId) {
-  return request({ url: `/student/courses/${courseId}/select`, method: 'post' })
-}
-
-/** 退课 */
+/** 退选（抽签结果退选，R2 结果禁退） */
 export function dropCourse(courseId) {
   return request({ url: `/student/courses/${courseId}/drop`, method: 'post' })
-}
-
-/** 选课时间冲突预检 */
-export function checkConflict(courseId) {
-  return request({ url: `/student/courses/${courseId}/conflict`, method: 'get' })
-}
-
-/** 选课排队取号（高峰期削峰；未启用排队时返回可直接选课的状态） */
-export function requestQueue(courseId) {
-  return request({ url: `/student/courses/${courseId}/queue`, method: 'post' })
-}
-
-/** 查询排队进度（前端每 2-3 秒轮询一次） */
-export function queryQueue(courseId) {
-  return request({ url: `/student/courses/${courseId}/queue`, method: 'get' })
-}
-
-/** 放弃排队 */
-export function cancelQueue(courseId) {
-  return request({ url: `/student/courses/${courseId}/queue`, method: 'delete' })
 }
 
 /** 我的选课记录 */

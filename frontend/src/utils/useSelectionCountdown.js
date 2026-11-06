@@ -15,7 +15,7 @@ import { serverNow } from '@/utils/serverTime'
  * <p>时间配置来自服务端学期表，最终选课资格仍由后端校验，
  * 前端仅做展示与交互控制。</p>
  *
- * @param {import('vue').Ref} semesterRef 学期对象（含 selectStartTime / selectEndTime）
+ * @param {import('vue').Ref} semesterRef 学期对象（含 wishStartTime / wishEndTime）
  * @param {Object} [options]
  * @param {number} [options.tickMs] 计时刷新间隔，默认 1000 毫秒
  * @returns 选课窗口状态与倒计时文案
@@ -61,10 +61,12 @@ export function useSelectionCountdown(semesterRef, options = {}) {
 
   onBeforeUnmount(stop)
 
-  /** 选课开放时间戳 */
-  const startTime = computed(() => parse(semesterRef.value?.selectStartTime))
-  /** 选课截止时间戳 */
-  const endTime = computed(() => parse(semesterRef.value?.selectEndTime))
+  /** 填报开始时间戳（旧学期未写 wish_* 时回退 select_*） */
+  const startTime = computed(() => parse(
+    semesterRef.value?.wishStartTime || semesterRef.value?.selectStartTime))
+  /** 填报截止时间戳（同上） */
+  const endTime = computed(() => parse(
+    semesterRef.value?.wishEndTime || semesterRef.value?.selectEndTime))
 
   /**
    * 当前阶段：

@@ -52,14 +52,21 @@ export const constantRoutes = [
   {
     path: '/student',
     component: Layout,
-    redirect: '/student/courses',
+    redirect: '/student/lottery/wishes',
     meta: { title: '学生服务', icon: 'Reading', roles: ['STUDENT'] },
     children: [
       {
-        path: 'courses',
-        name: 'StudentCourses',
-        component: () => import('@/views/student/courses.vue'),
-        meta: { title: '选课中心', icon: 'Search', roles: ['STUDENT'] }
+        // 唯一的选课入口：填报期内只提交志愿，名额由抽签产生，不存在「抢」的动作
+        path: 'lottery/wishes',
+        name: 'StudentLotteryWishes',
+        component: () => import('@/views/student/lottery/wishes.vue'),
+        meta: { title: '志愿填报', icon: 'EditPen', roles: ['STUDENT'] }
+      },
+      {
+        path: 'lottery/result',
+        name: 'StudentLotteryResult',
+        component: () => import('@/views/student/lottery/result.vue'),
+        meta: { title: '抽签结果', icon: 'Tickets', roles: ['STUDENT'] }
       },
       {
         path: 'selections',
@@ -140,7 +147,7 @@ export const constantRoutes = [
         meta: { title: '数据概览', icon: 'DataLine', roles: ['ADMIN'] }
       },
       {
-        // 选课时间（开放 / 截止）配置在本页的学期编辑弹窗里，
+        // 填报时间（开放 / 截止）配置在本页的学期编辑弹窗里，
         // 因此提到第 2 位并改名为「学期与选课设置」，便于管理员快速找到
         path: 'semesters',
         name: 'AdminSemesters',
@@ -166,16 +173,31 @@ export const constantRoutes = [
         meta: { title: '教师管理', icon: 'Avatar', roles: ['ADMIN'] }
       },
       {
-        path: 'baseinfo',
-        name: 'AdminBaseInfo',
-        component: () => import('@/views/admin/baseinfo.vue'),
-        meta: { title: '基础信息', icon: 'OfficeBuilding', roles: ['ADMIN'] }
+        // 抽签依赖课程、学生名册与志愿数据，排在数据准备之后，
+        // 避免管理员自上而下点进「抽签管理」时只看到空批次。
+        path: 'lottery',
+        name: 'AdminLottery',
+        component: () => import('@/views/admin/lottery.vue'),
+        meta: { title: '抽签管理', icon: 'MagicStick', roles: ['ADMIN'] }
+      },
+      {
+        path: 'reviews',
+        name: 'AdminReviews',
+        component: () => import('@/views/admin/reviews.vue'),
+        meta: { title: '评价管理', icon: 'ChatDotSquare', roles: ['ADMIN'] }
       },
       {
         path: 'notices',
         name: 'AdminNotices',
         component: () => import('@/views/admin/notices.vue'),
         meta: { title: '公告管理', icon: 'Bell', roles: ['ADMIN'] }
+      },
+      // 以下为低频系统项：基础信息是院系/专业/教室字典，日志与登录锁定属于安全审计。
+      {
+        path: 'baseinfo',
+        name: 'AdminBaseInfo',
+        component: () => import('@/views/admin/baseinfo.vue'),
+        meta: { title: '基础信息', icon: 'OfficeBuilding', roles: ['ADMIN'] }
       },
       {
         path: 'logs',
@@ -184,10 +206,11 @@ export const constantRoutes = [
         meta: { title: '操作日志', icon: 'Document', roles: ['ADMIN'] }
       },
       {
-        path: 'reviews',
-        name: 'AdminReviews',
-        component: () => import('@/views/admin/reviews.vue'),
-        meta: { title: '评价管理', icon: 'ChatDotSquare', roles: ['ADMIN'] }
+        // 登录失败锁定：数据在 Redis（15 分钟自动过期），仅管理员可见
+        path: 'login-locks',
+        name: 'AdminLoginLocks',
+        component: () => import('@/views/admin/login-locks.vue'),
+        meta: { title: '登录锁定', icon: 'Lock', roles: ['ADMIN'] }
       }
     ]
   },

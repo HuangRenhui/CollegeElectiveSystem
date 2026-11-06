@@ -62,6 +62,14 @@ router.beforeEach(async (to, from, next) => {
     return
   }
 
+  // 管理员的概览统一在 /admin/dashboard：/dashboard 只服务学生与教师。
+  // 这样历史链接、手输地址都不会让管理员进入第二个概览页（菜单无对应项、面包屑也对不上）。
+  if (to.path === '/dashboard' && userStore.role === 'ADMIN') {
+    next({ path: '/admin/dashboard', replace: true })
+    NProgress.done()
+    return
+  }
+
   next()
 })
 
