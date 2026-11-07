@@ -39,6 +39,37 @@
         ORDER BY st.stu_no ASC
     </select>
 
+    <!--
+      导出专用：必须联表取 sys_user 的姓名/性别/手机/邮箱。
+      直接 selectBatchIds 只会映射 student 表字段，导出文件里这几列必然是空的。
+    -->
+    <select id="selectForExport" resultType="com.college.elective.entity.Student">
+        <include refid="studentSelect"/>
+        WHERE st.deleted = 0
+        <if test="ids != null and ids.size() > 0">
+            AND st.id IN
+            <foreach collection="ids" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (st.stu_no LIKE CONCAT('%', #{keyword}, '%')
+            OR su.real_name LIKE CONCAT('%', #{keyword}, '%')
+            OR st.class_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="deptId != null">
+            AND st.dept_id = #{deptId}
+        </if>
+        <if test="majorId != null">
+            AND st.major_id = #{majorId}
+        </if>
+        <if test="gradeYear != null">
+            AND st.grade_year = #{gradeYear}
+        </if>
+        ORDER BY st.stu_no ASC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectStudentDetail" resultType="com.college.elective.entity.Student">
         <include refid="studentSelect"/>
         WHERE st.deleted = 0 AND st.id = #{id}

@@ -42,6 +42,32 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
     private final JwtTokenProvider tokenProvider;
     private final CourseSelectionMapper selectionMapper;
 
+    /**
+     * 分页查询学生列表（含院系、专业名称）。
+     *
+     * <p>四个筛选条件全部为「有值才生效」，组合使用时是 AND 关系，
+     * 便于「按院系看全部」和「按班级精确定位」两类场景复用同一接口。</p>
+     *
+     * @param pageNum   页码，非正数由分页插件归一化
+     * @param pageSize  每页条数，上限 {@code Pages.MAX_SIZE}
+     * @param keyword   学号/姓名模糊匹配，为空不过滤
+     * @param deptId    所属院系，为空不过滤
+     * @param majorId   所属专业，为空不过滤
+     * @param gradeYear 年级，为空不过滤
+     */
+    /**
+     * 分页查询学生列表（含院系、专业名称）。
+     *
+     * <p>四个筛选条件全部为「有值才生效」，组合使用时是 AND 关系，
+     * 便于「按院系看全部」和「按班级精确定位」两类场景复用同一接口。</p>
+     *
+     * @param pageNum   页码，非正数由分页插件归一化
+     * @param pageSize  每页条数，上限 {@code Pages.MAX_SIZE}
+     * @param keyword   学号/姓名模糊匹配，为空不过滤
+     * @param deptId    所属院系，为空不过滤
+     * @param majorId   所属专业，为空不过滤
+     * @param gradeYear 年级，为空不过滤
+     */
     @Override
     public PageResult<Student> pageStudents(Long pageNum, Long pageSize, String keyword,
                                             Long deptId, Long majorId, Integer gradeYear) {
@@ -50,6 +76,12 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         return PageResult.of(page);
     }
 
+    /**
+     * 查询学生详情。
+     *
+     * @param id 学生ID
+     * @return 学生详情
+     */
     @Override
     public Student getStudentDetail(Long id) {
         Student student = baseMapper.selectStudentDetail(id);
@@ -57,11 +89,26 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         return student;
     }
 
+    /**
+     * 新增学生，同时创建对应的登录账号。
+     *
+     * <p>与教师新增同构：学号既是业务主键也是登录账号，因此需要两重唯一校验
+     * （{@code student.stu_no} 与 {@code sys_user.username}，后者是师生共用的账号表）。</p>
+     *
+     * <p>年级在服务层再校验一次：页面走 DTO 注解，Excel 导入不经过 {@code @Valid}，
+     * 只在 DTO 上加注解会漏掉导入路径。</p>
+     *
+     * <p>初始值：{@code gradeYear} 默认 1、{@code enrollYear} 默认当前年份、
+     * {@code totalCredit} 置 0（已获学分由成绩发布累计，新建时为 0）。</p>
+     *
+     * @param dto 学生信息，{@code stuNo} 同时作为登录账号
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void createStudent(StudentDTO dto) {
         validateStuNoUnique(dto.getStuNo(), null);
         validateUsernameUnique(dto.getStuNo(), null);
+        validateGradeYear(dto.getGradeYear());
 
         SysUser user = new SysUser();
         user.setUsername(dto.getStuNo());
@@ -90,6 +137,17 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
                 dto.getRealName(), dto.getStuNo(), DEFAULT_PASSWORD);
     }
 
+    /**
+     * 修改学生信息，同步更新登录账号资料。
+     *
+     * <p>学号变更时 {@code sys_user.username} 同步修改，否则「学号已改、登录仍用旧学号」。
+     * 两处唯一校验的排除维度不同：学生ID 排除自身，用户ID 排除自身，不能共用。</p>
+     *
+     * <p>不回写 {@code totalCredit}：已获学分由成绩发布流程维护，
+     * 从编辑表单回写会把它覆盖成意外值。</p>
+     *
+     * @param dto 学生信息，{@code id} 必填
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateStudent(StudentDTO dto) {
@@ -98,6 +156,7 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         BusinessException.throwIf(exist == null, ResultCode.STUDENT_NOT_FOUND);
         validateStuNoUnique(dto.getStuNo(), dto.getId());
         validateUsernameUnique(dto.getStuNo(), exist.getUserId());
+        validateGradeYear(dto.getGradeYear());
 
         Student student = new Student();
         student.setId(dto.getId());
@@ -152,6 +211,31 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
                 "登录账号 " + username + " 已存在");
     }
 
+    /**
+     * 校验年级取值范围。
+     *
+     * <p>页面新增走 DTO 注解，Excel 导入直接调用本服务、不经过 {@code @Valid}，
+     * 因此范围校验必须放在服务层，否则可以导入「年级 99」的学生。</p>
+     *
+     * @param gradeYear 年级，允许为空（落库时默认 1）
+     */
+    private void validateGradeYear(Integer gradeYear) {
+        BusinessException.throwIf(gradeYear != null && (gradeYear < 1 || gradeYear > 8),
+                ResultCode.PARAM_ERROR, "年级需在 1-8 之间");
+    }
+
+    /**
+     * 删除学生。
+     *
+     * <p>存在<b>有效</b>选课记录（{@code status=SELECTED}）时拒绝删除：
+     * 已退课的记录不影响删除，因为历史退课数据指向一个已删学生不会造成业务错误，
+     * 而有效选课会让课程已选人数与名单对不上。</p>
+     *
+     * <p>账号只禁用不删除，并注销令牌，理由同教师删除：
+     * 保留操作日志的操作人链路，同时立即阻止登录。</p>
+     *
+     * @param id 学生ID
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteStudent(Long id) {
@@ -178,6 +262,15 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         log.info("删除学生成功: {}", student.getStuNo());
     }
 
+    /**
+     * 启用/禁用学生账号。
+     *
+     * <p>状态落在 {@code sys_user.status}（登录校验读这张表），
+     * 禁用时同时注销令牌，保证「禁用即下线」而不是等令牌自然过期。</p>
+     *
+     * @param id     学生ID
+     * @param status 目标状态（1 启用 / 0 禁用）
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateStatus(Long id, Integer status) {
@@ -194,6 +287,17 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         log.info("学生 {} 账号状态变更为 {}", student.getStuNo(), status);
     }
 
+    /**
+     * 按登录用户ID反查学生档案。
+     *
+     * <p>令牌中只有 {@code sys_user.id}，业务表用 {@code student.id}，
+     * 选课、退课、我的课表等入口都需要这层转换。</p>
+     *
+     * <p>加 {@code LIMIT 1} 兜底，避免历史重复数据让 {@code getOne} 抛异常。</p>
+     *
+     * @param userId 登录用户ID
+     * @return 学生档案，无对应记录时返回 {@code null}
+     */
     @Override
     public Student getByUserId(Long userId) {
         return getOne(Wrappers.<Student>lambdaQuery()

@@ -202,16 +202,29 @@ public class JwtTokenProvider {
 
     /**
      * 提取请求头中的令牌（去除前缀）。
+     *
+     * <p>必须携带配置的 scheme 前缀（默认 {@code Bearer }）。此前在缺少前缀时
+     * 会把整个请求头当作令牌返回，导致 {@code Authorization: <token>} 这种
+     * 不符合 RFC 6750 的写法也能通过认证；服务端一旦「宽容」，
+     * 客户端的错误实现就不会被发现，也会让网关/日志的鉴权规则形同虚设。</p>
+     *
+     * @param header {@code Authorization} 请求头
+     * @return 去掉前缀的令牌；格式不符返回 {@code null}
      */
     public String resolveToken(String header) {
-        String prefix = properties.getJwt().getPrefix();
         if (header == null || header.isBlank()) {
             return null;
         }
-        if (prefix != null && !prefix.isBlank() && header.startsWith(prefix)) {
-            return header.substring(prefix.length()).trim();
+        String value = header.trim();
+        String prefix = properties.getJwt().getPrefix();
+        if (prefix == null || prefix.isBlank()) {
+            return value;
         }
-        return header.trim();
+        if (!value.startsWith(prefix)) {
+            return null;
+        }
+        String token = value.substring(prefix.length()).trim();
+        return token.isEmpty() ? null : token;
     }
 
     public String getHeaderName() {

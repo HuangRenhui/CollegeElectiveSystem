@@ -17,43 +17,75 @@
 
     <el-card shadow="never">
       <div class="table-toolbar">
-        <div>
+        <div class="toolbar-left">
           <el-button type="primary" :icon="Plus" @click="openForm()">新增学生</el-button>
-          <span class="text-muted" style="margin-left: 12px">新建账号的初始密码为 123456</span>
+          <el-button :icon="Upload" @click="importVisible = true">批量导入</el-button>
+          <ExcelExportButton
+            module="student"
+            title="学生"
+            :selected-ids="selection.map((item) => item.id)"
+            :params="exportParams"
+          />
+          <el-divider direction="vertical" />
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(1)">批量启用</el-button>
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(0)">批量禁用</el-button>
+          <el-button :disabled="!selection.length" @click="handleBatchResetPassword">批量重置密码</el-button>
+          <el-button type="danger" plain :disabled="!selection.length" @click="handleBatchDelete">
+            批量删除
+          </el-button>
+          <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 项</span>
+          <!-- 初始密码说明收进提示图标，悬停查看，避免占用工具栏空间 -->
+          <el-tooltip v-else content="新建账号的初始密码为 123456" placement="top">
+            <el-icon class="toolbar-hint"><InfoFilled /></el-icon>
+          </el-tooltip>
         </div>
-        <span class="text-muted">共 {{ total }} 名学生</span>
       </div>
 
-      <el-table v-loading="loading" :data="list" stripe>
-        <el-table-column prop="stuNo" label="学号" width="130" />
-        <el-table-column prop="realName" label="姓名" width="110" />
-        <el-table-column label="性别" width="80">
+      <el-table
+        v-loading="loading"
+        :data="list"
+        stripe
+        border
+        scrollbar-always-on
+        height="calc(100vh - 310px)"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="45" fixed="left" align="center" />
+        <el-table-column prop="stuNo" label="学号" width="105" align="center" />
+        <el-table-column prop="realName" label="姓名" width="80" align="center" />
+        <el-table-column label="性别" width="56" align="center">
           <template #default="{ row }">{{ genderText(row.gender) }}</template>
         </el-table-column>
-        <el-table-column prop="deptName" label="院系" width="180" show-overflow-tooltip />
-        <el-table-column prop="majorName" label="专业" width="150" />
-        <el-table-column prop="className" label="班级" width="120" />
-        <el-table-column prop="gradeYear" label="年级" width="80">
+        <el-table-column prop="deptName" label="院系" min-width="100" align="center" show-overflow-tooltip />
+        <el-table-column prop="majorName" label="专业" min-width="95" align="center" show-overflow-tooltip />
+        <el-table-column prop="className" label="班级" width="95" align="center" show-overflow-tooltip />
+        <el-table-column prop="gradeYear" label="年级" width="70" align="center">
           <template #default="{ row }">{{ row.gradeYear }}年级</template>
         </el-table-column>
-        <el-table-column prop="phone" label="手机号" width="130" />
-        <el-table-column prop="totalCredit" label="已获学分" width="100" />
-        <el-table-column label="状态" width="90">
+        <el-table-column prop="phone" label="手机号" width="130" align="center" />
+        <el-table-column label="状态" width="70" align="center">
           <template #default="{ row }">
             <el-tag :type="userStatusTag(row.status)" size="small">
               {{ userStatusText(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="350" fixed="right">
+        <el-table-column label="操作" width="185" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="openForm(row)">编辑</el-button>
             <el-button link type="success" @click="openSelection(row)">代选课程</el-button>
-            <el-button link type="warning" @click="handleResetPassword(row)">重置密码</el-button>
-            <el-button link :type="row.status === 1 ? 'warning' : 'success'" @click="toggleStatus(row)">
-              {{ row.status === 1 ? '禁用' : '启用' }}
-            </el-button>
-            <el-button link type="danger" @click="handleDelete(row)">删除</el-button>
+            <el-dropdown>
+              <el-button link type="primary">更多<el-icon><ArrowDown /></el-icon></el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item @click="handleResetPassword(row)">重置密码</el-dropdown-item>
+                  <el-dropdown-item @click="toggleStatus(row)">
+                    {{ row.status === 1 ? '禁用' : '启用' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item divided @click="handleDelete(row)">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </el-table-column>
       </el-table>
@@ -187,17 +219,23 @@
     <!-- 教务代选 -->
     <el-dialog
       v-model="selectionVisible"
-      :title="`代选课程 - ${selectionTarget.realName || ''}`"
       width="900px"
       :close-on-click-modal="false"
     >
-      <el-alert
-        type="warning"
-        :closable="false"
-        show-icon
-        title="教务代选说明"
-        description="代选用于处理学生错过选课时间、重修插班等特殊情况，不受选课时间窗口限制，但仍会校验学分上限、上课时间冲突、课程容量与重复选课。代选记录将标记为「管理员代选」以便审计，请如实填写代选原因。"
-      />
+      <!-- 说明改为悬浮提示：默认不占版面，鼠标移到图标上再展开 -->
+      <template #header>
+        <div class="selection-dialog-header">
+          <span class="selection-dialog-title">代选课程 - {{ selectionTarget.realName || '' }}</span>
+          <el-tooltip placement="bottom-start" :show-after="200">
+            <template #content>
+              <div style="max-width: 380px; line-height: 1.7">
+                代选用于处理学生错过选课时间、重修插班等特殊情况，不受选课时间窗口限制，但仍会校验学分上限、上课时间冲突、课程容量与重复选课（已选或已修完的课程不可再代选）。代选记录标记为「管理员代选」以便审计，请如实填写代选原因；退选仅对「已选课」且未录入成绩的课程开放。
+              </div>
+            </template>
+            <el-icon class="selection-tip-icon" aria-label="教务代选说明"><InfoFilled /></el-icon>
+          </el-tooltip>
+        </div>
+      </template>
 
       <el-descriptions :column="3" border class="mt-16">
         <el-descriptions-item label="学号">{{ selectionTarget.stuNo }}</el-descriptions-item>
@@ -205,17 +243,51 @@
         <el-descriptions-item label="班级">{{ selectionTarget.className || '-' }}</el-descriptions-item>
         <el-descriptions-item label="当前学期">{{ currentSemesterName }}</el-descriptions-item>
         <el-descriptions-item label="已选学分">
-          <span :class="{ 'text-danger': selectedCredit > creditLimit }">
-            {{ selectedCredit }} / {{ creditLimit || '不限' }}
+          <span :class="{ 'text-danger': selectionSummary.credit > creditLimit }">
+            {{ selectionSummary.credit }} / {{ creditLimit || '不限' }}
           </span>
         </el-descriptions-item>
-        <el-descriptions-item label="已选门数">{{ mySelections.length }}</el-descriptions-item>
+        <el-descriptions-item label="已选门数">{{ selectionSummary.count }}</el-descriptions-item>
       </el-descriptions>
 
       <el-tabs v-model="selectionTab" class="mt-16">
         <!-- 已选课程 -->
-        <el-tab-pane :label="`已选课程（${mySelections.length}）`" name="selected">
-          <el-table :data="mySelections" size="small" v-loading="selectionLoading" empty-text="该学生本学期暂无选课记录">
+        <el-tab-pane :label="`已选课程（${selectionSummary.count}）`" name="selected">
+          <div class="selection-toolbar">
+            <el-input
+              v-model="selectionQuery.keyword"
+              placeholder="课程名称 / 编号"
+              clearable
+              size="small"
+              style="width: 200px"
+              @keyup.enter="searchSelections"
+            />
+            <el-select
+              v-model="selectionQuery.status"
+              placeholder="选课状态"
+              clearable
+              size="small"
+              style="width: 130px"
+              @change="searchSelections"
+            >
+              <el-option v-for="o in SELECTION_STATUS_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-select
+              v-model="selectionQuery.selectType"
+              placeholder="选课方式"
+              clearable
+              size="small"
+              style="width: 140px"
+              @change="searchSelections"
+            >
+              <el-option v-for="o in SELECT_TYPE_OPTIONS" :key="o.value" :label="o.label" :value="o.value" />
+            </el-select>
+            <el-button size="small" type="primary" @click="searchSelections">查询</el-button>
+            <el-button size="small" @click="resetSelectionQuery">重置</el-button>
+            <span class="text-muted" style="margin-left: auto">共 {{ selectionTotal }} 条记录</span>
+          </div>
+
+          <el-table :data="mySelections" size="small" v-loading="selectionLoading" empty-text="没有符合条件的选课记录">
             <el-table-column prop="courseCode" label="课程编号" width="110" />
             <el-table-column prop="courseName" label="课程名称" min-width="150" show-overflow-tooltip />
             <el-table-column prop="teacherName" label="教师" width="90" />
@@ -242,15 +314,24 @@
             </el-table-column>
             <el-table-column label="操作" width="90" fixed="right">
               <template #default="{ row }">
-                <el-button
+                <el-tooltip
                   v-if="row.status === 1"
-                  link
-                  type="danger"
-                  disabled
-                  @click="handleAdminDrop(row)"
+                  :content="dropBlockReason(row)"
+                  :disabled="!dropBlockReason(row)"
+                  placement="top"
                 >
-                  退选
-                </el-button>
+                  <span>
+                    <el-button
+                      link
+                      type="danger"
+                      :disabled="!!dropBlockReason(row)"
+                      :loading="operatingId === `drop-${row.courseId}`"
+                      @click="handleAdminDrop(row)"
+                    >
+                      退选
+                    </el-button>
+                  </span>
+                </el-tooltip>
                 <el-tooltip v-else-if="row.status === 2" content="已修完的课程不可退选" placement="top">
                   <span class="text-muted">-</span>
                 </el-tooltip>
@@ -258,6 +339,18 @@
               </template>
             </el-table-column>
           </el-table>
+
+          <div class="pagination-wrapper">
+            <el-pagination
+              v-model:current-page="selectionQuery.pageNum"
+              v-model:page-size="selectionQuery.pageSize"
+              :page-sizes="[10, 20, 50]"
+              :total="selectionTotal"
+              layout="total, sizes, prev, pager, next"
+              @size-change="loadMySelections"
+              @current-change="loadMySelections"
+            />
+          </div>
         </el-tab-pane>
 
         <!-- 可选课程 -->
@@ -276,6 +369,7 @@
             </el-select>
             <el-checkbox v-model="onlyAvailable" @change="loadAvailableCourses">仅看有余量</el-checkbox>
             <el-button size="small" type="primary" @click="loadAvailableCourses">查询</el-button>
+            <el-button size="small" @click="resetCourseQuery">重置</el-button>
             <span class="text-muted" style="margin-left: auto">共 {{ availableTotal }} 门可选</span>
           </div>
 
@@ -307,14 +401,19 @@
             </el-table-column>
             <el-table-column label="操作" width="100" fixed="right">
               <template #default="{ row }">
-                <el-button
-                  link
-                  type="primary"
-                  disabled
-                  @click="handleAdminAdd(row)"
-                >
-                  代选
-                </el-button>
+                <el-tooltip :content="addBlockReason(row)" :disabled="!addBlockReason(row)" placement="top">
+                  <span>
+                    <el-button
+                      link
+                      type="primary"
+                      :disabled="!!addBlockReason(row)"
+                      :loading="operatingId === `add-${row.id}`"
+                      @click="handleAdminAdd(row)"
+                    >
+                      代选
+                    </el-button>
+                  </span>
+                </el-tooltip>
               </template>
             </el-table-column>
           </el-table>
@@ -337,23 +436,29 @@
         <el-button @click="selectionVisible = false">关闭</el-button>
       </template>
     </el-dialog>
+
+    <ExcelImportDialog v-model="importVisible" module="student" title="学生" @imported="loadData" />
   </div>
 </template>
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, Upload, InfoFilled } from '@element-plus/icons-vue'
 import {
   pageStudents, createStudent, updateStudent, deleteStudent, updateStudentStatus,
   listDepartments, listMajors, resetUserPassword,
   listStudentSelections, addSelectionForStudent, removeSelectionForStudent,
-  pageCourses
+  listAvailableCoursesForStudent, batchStudentStatus, batchResetStudentPassword, batchDeleteStudents
 } from '@/api/admin'
+import { confirmBatch, notifyBatchResult } from '@/utils/batch'
+import ExcelImportDialog from '@/components/ExcelImportDialog.vue'
+import ExcelExportButton from '@/components/ExcelExportButton.vue'
 import { getCurrentSemester } from '@/api/common'
 import {
   genderText, userStatusText, userStatusTag, GENDER_OPTIONS,
-  selectionStatusText, selectionStatusTag, selectTypeText, selectTypeTag, courseTypeText, courseTypeTag
+  selectionStatusText, selectionStatusTag, selectTypeText, selectTypeTag, courseTypeText, courseTypeTag,
+  SELECTION_STATUS_OPTIONS, SELECT_TYPE_OPTIONS
 } from '@/utils/dict'
 
 defineOptions({ name: 'AdminStudents' })
@@ -389,6 +494,16 @@ const onlyAvailable = ref(true)
 
 const courseQuery = reactive({ pageNum: 1, pageSize: 10 })
 
+/** 已选课程列表的筛选与分页条件：全部下推后端，前端过滤会让分页 total 失真 */
+const selectionQuery = reactive({ pageNum: 1, pageSize: 10, status: null, selectType: null, keyword: '' })
+/** 筛选后的记录总数（后端 total），供分页组件使用 */
+const selectionTotal = ref(0)
+/** 已选门数与已选学分：独立统计，不随列表筛选变化 */
+const selectionSummary = reactive({ count: 0, credit: 0 })
+
+const importVisible = ref(false)
+const selection = ref([])
+
 const list = ref([])
 const total = ref(0)
 const departments = ref([])
@@ -396,6 +511,14 @@ const majors = ref([])
 const formMajors = ref([])
 
 const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', deptId: null, majorId: null, gradeYear: null })
+
+/** 导出用的筛选条件：与列表查询同源，不含分页参数 */
+const exportParams = computed(() => ({
+  keyword: query.keyword,
+  deptId: query.deptId,
+  majorId: query.majorId,
+  gradeYear: query.gradeYear
+}))
 
 const formRef = ref()
 const form = reactive({
@@ -544,6 +667,56 @@ async function toggleStatus(row) {
   loadData()
 }
 
+// ---------------- 批量操作 ----------------
+
+function handleSelectionChange(rows) {
+  selection.value = rows || []
+}
+
+async function handleBatchStatus(status) {
+  const ids = selection.value.map((row) => row.id)
+  const action = status === 1 ? '启用' : '禁用'
+  try {
+    await confirmBatch(
+      `确定${action}选中的 ${ids.length} 名学生账号吗？${status === 0 ? '禁用后学生将立即被踢下线。' : ''}`
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchStudentStatus(ids, status)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
+async function handleBatchResetPassword() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定把选中的 ${ids.length} 名学生密码重置为初始密码 ${DEFAULT_PASSWORD} 吗？`,
+      '批量重置密码'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchResetStudentPassword(ids)
+  notifyBatchResult(data, message)
+}
+
+async function handleBatchDelete() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定删除选中的 ${ids.length} 名学生吗？存在有效选课记录的学生会被跳过并返回原因。`,
+      '批量删除确认'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteStudents(ids)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
 function handleResetPassword(row) {
   if (!row.userId) {
     ElMessage.warning('该学生未关联登录账号，无法重置密码')
@@ -581,12 +754,28 @@ async function submitResetPassword() {
 
 // ============================ 教务代选 ============================
 
-/** 已选学分（仅统计在修课程，已退选不计入） */
-const selectedCredit = computed(() =>
-  mySelections.value
-    .filter((item) => item.status === 1 || item.status === 2)
-    .reduce((sum, item) => sum + Number(item.credit || 0), 0)
-)
+/**
+ * 已选门数与已选学分。
+ *
+ * 必须独立于列表筛选：否则筛「已退选」时头部门数会跟着变，语义就错了。
+ * 只统计在修（status=1）与已修完（status=2）的记录，已退选不计入。
+ */
+async function loadSelectionSummary() {
+  try {
+    const { data } = await listStudentSelections(selectionTarget.id, {
+      pageNum: 1,
+      pageSize: 500,
+      semesterId: courseQuery.semesterId
+    })
+    const records = data?.records || data || []
+    const active = records.filter((item) => item.status === 1 || item.status === 2)
+    selectionSummary.count = active.length
+    selectionSummary.credit = active.reduce((sum, item) => sum + Number(item.credit || 0), 0)
+  } catch {
+    selectionSummary.count = 0
+    selectionSummary.credit = 0
+  }
+}
 
 async function loadSemesterInfo() {
   try {
@@ -598,39 +787,76 @@ async function loadSemesterInfo() {
   }
 }
 
-function openSelection(row) {
+async function openSelection(row) {
   Object.assign(selectionTarget, row)
   selectionTab.value = 'selected'
   courseKeyword.value = ''
   courseDeptId.value = null
   courseQuery.pageNum = 1
+  selectionQuery.pageNum = 1
+  selectionQuery.status = null
+  selectionQuery.selectType = null
+  selectionQuery.keyword = ''
+  // 清掉上一次弹窗残留的列表，避免「第二次进来显示旧数据」的错觉
+  availableCourses.value = []
+  availableTotal.value = 0
   selectionVisible.value = true
-  loadSemesterInfo()
+  // 先等学期信息就位再查列表：semesterId 是可选课程查询的关键参数
+  await loadSemesterInfo()
+  loadSelectionSummary()
   loadMySelections()
+  loadAvailableCourses()
 }
 
 async function loadMySelections() {
   selectionLoading.value = true
   try {
-    const { data } = await listStudentSelections(selectionTarget.id, {})
+    // 筛选与分页全部下推 SQL：状态、选课方式、课程名/编号关键字都由后端处理，
+    // 前端过滤会让分页 total 失真
+    const { data } = await listStudentSelections(selectionTarget.id, {
+      pageNum: selectionQuery.pageNum,
+      pageSize: selectionQuery.pageSize,
+      status: selectionQuery.status,
+      selectType: selectionQuery.selectType,
+      keyword: selectionQuery.keyword || undefined,
+      semesterId: courseQuery.semesterId
+    })
     mySelections.value = data?.records || data || []
+    selectionTotal.value = Number(data?.total || 0)
   } catch {
     mySelections.value = []
+    selectionTotal.value = 0
   } finally {
     selectionLoading.value = false
   }
 }
 
+/** 筛选条件变化后回到第一页再查，避免停在越界页码上出现空白页 */
+function searchSelections() {
+  selectionQuery.pageNum = 1
+  loadMySelections()
+}
+
+/** 清空筛选条件并重新加载 */
+function resetSelectionQuery() {
+  selectionQuery.status = null
+  selectionQuery.selectType = null
+  selectionQuery.keyword = ''
+  searchSelections()
+}
+
 async function loadAvailableCourses() {
   courseLoading.value = true
   try {
-    // 用管理员课程接口 /admin/courses：参数与返回字段和 /student/courses 一致，
-    // 但 /student/courses 需要「已绑定学生信息」，管理员调用会返回 2007 当前身份无法执行该操作
-    const { data } = await pageCourses({
+    // 专用接口 /admin/students/{id}/available-courses：按学生视角查询，
+    // 后端排除该生本学期已选修课程并回填余量；通用 /admin/courses 无学生上下文做不到。
+    // 只看 status=1（可选中）课程：已下架/已结课的课代选必被后端拦截，列表里展示没有意义
+    const { data } = await listAvailableCoursesForStudent(selectionTarget.id, {
       ...courseQuery,
       courseName: courseKeyword.value,
       deptId: courseDeptId.value,
       onlyAvailable: onlyAvailable.value,
+      status: 1,
       semesterId: courseQuery.semesterId
     })
     availableCourses.value = data?.records || []
@@ -643,9 +869,32 @@ async function loadAvailableCourses() {
   }
 }
 
+/** 清空代选课程的筛选条件并回到第一页重新查询 */
+function resetCourseQuery() {
+  courseKeyword.value = ''
+  courseDeptId.value = null
+  onlyAvailable.value = true
+  courseQuery.pageNum = 1
+  loadAvailableCourses()
+}
+
 function isFull(course) {
   const remaining = course.remainingCapacity
   return remaining !== null && remaining !== undefined ? remaining <= 0 : false
+}
+
+/** 退选按钮禁用原因；返回空串表示可点。校验项与后端 adminRemoveSelection 一一对应 */
+function dropBlockReason(row) {
+  if (row.status !== 1) return '仅「已选课」状态可退选'
+  if (row.score !== null && row.score !== undefined) return '该课程已录入成绩，无法退课'
+  return ''
+}
+
+/** 代选按钮禁用原因；返回空串表示可点。校验项与后端 adminAddSelection 一一对应 */
+function addBlockReason(course) {
+  if (course.selected) return '该学生已选修此课程，不可重复代选'
+  if (isFull(course)) return '课程容量已满，无法代选'
+  return ''
 }
 
 /**
@@ -674,11 +923,11 @@ async function handleAdminAdd(course) {
   try {
     await addSelectionForStudent(selectionTarget.id, course.id, reason)
     ElMessage.success(`已为 ${selectionTarget.realName} 代选《${course.courseName}》`)
-    await Promise.all([loadMySelections(), loadAvailableCourses()])
+    await Promise.all([loadSelectionSummary(), loadMySelections(), loadAvailableCourses()])
     selectionTab.value = 'selected'
   } catch {
     // 学分超限、时间冲突、容量已满等错误已由拦截器提示
-    await Promise.all([loadMySelections(), loadAvailableCourses()])
+    await Promise.all([loadSelectionSummary(), loadMySelections(), loadAvailableCourses()])
   } finally {
     operatingId.value = null
   }
@@ -715,7 +964,7 @@ async function handleAdminDrop(row) {
   try {
     await removeSelectionForStudent(selectionTarget.id, row.courseId, reason)
     ElMessage.success(`已退选《${row.courseName}》`)
-    await Promise.all([loadMySelections(), loadAvailableCourses()])
+    await Promise.all([loadSelectionSummary(), loadMySelections(), loadAvailableCourses()])
   } catch {
     // 错误已由请求拦截器提示
   } finally {
@@ -737,6 +986,16 @@ function handleDelete(row) {
 </script>
 
 <style lang="scss" scoped>
+/* 工具栏提示图标：鼠标悬停显示初始密码说明 */
+.toolbar-hint {
+  color: #909399;
+  cursor: help;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
 .form-tip {
   font-size: 12px;
   color: #909399;
@@ -749,6 +1008,30 @@ function handleDelete(row) {
   gap: 10px;
   margin-bottom: 12px;
   flex-wrap: wrap;
+}
+
+/* 说明文案改为悬浮提示：标题与图标同一行 */
+.selection-dialog-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selection-dialog-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+
+.selection-tip-icon {
+  font-size: 15px;
+  color: var(--el-text-color-secondary);
+  cursor: help;
+  vertical-align: middle;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
 }
 
 .text-danger {

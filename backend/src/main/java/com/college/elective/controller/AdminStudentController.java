@@ -1,24 +1,34 @@
 package com.college.elective.controller;
 
 import com.college.elective.aspect.OperationLog;
+import com.college.elective.common.BatchRunner;
+import com.college.elective.common.Constants;
 import com.college.elective.common.PageResult;
 import com.college.elective.common.Result;
+import com.college.elective.dto.CourseQueryDTO;
 import com.college.elective.dto.StudentDTO;
+import com.college.elective.entity.Course;
 import com.college.elective.entity.CourseSelection;
 import com.college.elective.entity.Student;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.StudentService;
+import com.college.elective.service.SysUserService;
+import com.college.elective.vo.BatchResultVO;
 import com.college.elective.vo.SelectionResultVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 管理员学生管理接口。
  */
-@Tag(name = "06-学生管理（管理员）", description = "学生信息维护、账号状态管理与教务代选")
+@Tag(name = "06-学生管理（管理员）", description = "学生信息维护、账号状态管理、批量操作与教务代选")
+@PreAuthorize("hasRole('ADMIN')")
 @RestController
 @RequestMapping("/admin/students")
 @RequiredArgsConstructor
@@ -26,6 +36,7 @@ public class AdminStudentController {
 
     private final StudentService studentService;
     private final CourseSelectionService selectionService;
+    private final SysUserService userService;
 
     @Operation(summary = "分页查询学生")
     @GetMapping
@@ -77,6 +88,38 @@ public class AdminStudentController {
         return Result.success("状态更新成功", null);
     }
 
+    // ==================== 批量操作 ====================
+
+    @Operation(summary = "批量启用/禁用学生", description = "0-禁用 1-启用；禁用会同时踢下线")
+    @OperationLog(module = "学生管理", operation = "批量变更学生状态")
+    @PostMapping("/batch/status")
+    public Result<BatchResultVO> batchStatus(@RequestBody List<Long> ids,
+                                             @RequestParam Integer status) {
+        BatchResultVO result = BatchRunner.run(ids, id -> studentService.updateStatus(id, status),
+            id -> studentService.getStudentDetail(id).getStuNo());
+        return Result.success(result.summary("批量变更学生状态"), result);
+    }
+
+    @Operation(summary = "批量重置密码", description = "统一重置为初始密码 123456")
+    @OperationLog(module = "学生管理", operation = "批量重置密码")
+    @PostMapping("/batch/reset-password")
+    public Result<BatchResultVO> batchResetPassword(@RequestBody List<Long> ids) {
+        BatchResultVO result = BatchRunner.run(ids, id -> {
+            Student student = studentService.getStudentDetail(id);
+            userService.resetPassword(student.getUserId(), Constants.DEFAULT_PASSWORD);
+        }, id -> studentService.getStudentDetail(id).getStuNo());
+        return Result.success(result.summary("批量重置学生密码"), result);
+    }
+
+    @Operation(summary = "批量删除学生", description = "存在有效选课记录的学生会失败，逐条返回原因")
+    @OperationLog(module = "学生管理", operation = "批量删除学生")
+    @PostMapping("/batch/delete")
+    public Result<BatchResultVO> batchDelete(@RequestBody List<Long> ids) {
+        BatchResultVO result = BatchRunner.run(ids, studentService::deleteStudent,
+            id -> studentService.getStudentDetail(id).getStuNo());
+        return Result.success(result.summary("批量删除学生"), result);
+    }
+
     // ==================== 教务代选 ====================
 
     @Operation(summary = "查询指定学生的选课记录")
@@ -86,9 +129,18 @@ public class AdminStudentController {
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "10") Long pageSize,
             @RequestParam(required = false) Long semesterId,
-            @RequestParam(required = false) Integer status) {
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) Integer selectType,
+            @RequestParam(required = false) String keyword) {
         return Result.success(selectionService.pageStudentSelections(
-                studentId, pageNum, pageSize, semesterId, status));
+                studentId, pageNum, pageSize, semesterId, status, selectType, keyword));
+    }
+
+    @Operation(summary = "查询指定学生的可选课程", description = "排除该生本学期已选修课程，余量与已选标记由服务层回填")
+    @GetMapping("/{studentId}/available-courses")
+    public Result<PageResult<Course>> studentAvailableCourses(
+            @PathVariable Long studentId, CourseQueryDTO query) {
+        return Result.success(selectionService.pageAvailableCourses(query, studentId));
     }
 
     @Operation(summary = "教务代选", description = "绕过选课时间窗口，保留学分/冲突/容量校验")
