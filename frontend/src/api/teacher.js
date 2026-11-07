@@ -20,6 +20,29 @@ export function getGradeSheet(courseId) {
   return request({ url: `/teacher/courses/${courseId}/grade-sheet`, method: 'get' })
 }
 
+/**
+ * 课程详情（教师端）。
+ *
+ * <p>成绩录入页的标题、课程编号与学分取自此接口；不能用学生端
+ * {@code /student/courses/{id}}，教师角色会被拦成 403「没有操作权限」。</p>
+ */
+export function getTeacherCourse(courseId) {
+  return request({ url: `/teacher/courses/${courseId}`, method: 'get' })
+}
+
+/** 导入成绩（解析导出的成绩单，只返回预览行，不落库） */
+export function importCourseGrades(courseId, file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  // 不手动设置 Content-Type：axios 检测到 FormData 时会交给浏览器补 boundary
+  return request({
+    url: `/teacher/courses/${courseId}/grades/import`,
+    method: 'post',
+    data: formData,
+    timeout: 60000
+  })
+}
+
 /** 批量录入成绩 */
 export function inputGrades(data) {
   return request({ url: '/teacher/grades/input', method: 'post', data })
@@ -30,9 +53,27 @@ export function publishGrades(courseId) {
   return request({ url: `/teacher/courses/${courseId}/grades/publish`, method: 'post' })
 }
 
-/** 撤回成绩发布 */
+/** 撤回成绩发布（整门课） */
 export function revokeGrades(courseId) {
   return request({ url: `/teacher/courses/${courseId}/grades/revoke`, method: 'post' })
+}
+
+/**
+ * 单生成绩更正：只把指定学生的成绩撤回为草稿。
+ *
+ * <p>与整门课撤回的区别：其余学生的发布状态不变，改完只需重新发布该生。</p>
+ */
+export function revokeStudentGrade(courseId, gradeId, data) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/${gradeId}/revoke`,
+    method: 'post',
+    data
+  })
+}
+
+/** 成绩更正记录（按时间倒序） */
+export function listGradeChangeLogs(courseId) {
+  return request({ url: `/teacher/courses/${courseId}/grade-change-logs`, method: 'get' })
 }
 
 /** 教师课表 */

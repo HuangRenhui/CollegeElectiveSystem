@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.college.elective.mapper.GradeChangeLogMapper">
+
+    <!--
+      更正记录的展示字段。
+      学生姓名在 sys_user.real_name，学号/班级在 student，因此两次 LEFT JOIN：
+      学生档案被逻辑删除时仍要能显示历史记录，故用 LEFT 而非 INNER。
+    -->
+    <select id="selectByCourse" resultType="com.college.elective.vo.GradeChangeLogVO">
+        SELECT l.id, l.grade_id, l.change_type, l.before_status, l.after_status,
+        l.before_usual_score, l.after_usual_score,
+        l.before_exam_score, l.after_exam_score,
+        l.before_total_score, l.after_total_score,
+        l.reason, l.operator_name, l.create_time,
+        st.stu_no      AS stuNo,
+        su.real_name   AS studentName,
+        st.class_name  AS className
+        FROM grade_change_log l
+        LEFT JOIN student st ON st.id = l.student_id AND st.deleted = 0
+        LEFT JOIN sys_user su ON su.id = st.user_id AND su.deleted = 0
+        WHERE l.deleted = 0
+        AND l.course_id = #{courseId}
+        ORDER BY l.id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

@@ -9,10 +9,12 @@ import com.college.elective.dto.GradeInputDTO;
 import com.college.elective.entity.Course;
 import com.college.elective.entity.CourseGrade;
 import com.college.elective.entity.CourseSelection;
+import com.college.elective.entity.GradeChangeLog;
 import com.college.elective.entity.Student;
 import com.college.elective.mapper.CourseGradeMapper;
 import com.college.elective.mapper.CourseMapper;
 import com.college.elective.mapper.CourseSelectionMapper;
+import com.college.elective.mapper.GradeChangeLogMapper;
 import com.college.elective.mapper.StudentMapper;
 import com.college.elective.security.LoginUser;
 import com.college.elective.security.SecurityUtils;
@@ -21,7 +23,9 @@ import com.college.elective.service.MailNoticeService;
 import com.college.elective.service.MessageNoticeService;
 import com.college.elective.service.MessageSubscribeService;
 import com.college.elective.vo.GpaTrendVO;
+import com.college.elective.vo.GradeChangeLogVO;
 import com.college.elective.vo.GradeReportVO;
+import cn.hutool.core.util.StrUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -32,6 +36,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -112,10 +117,24 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
      * 邮件通知服务：成绩发布后异步发提醒邮件（未配置 SMTP 时自动跳过）
      */
     private final MailNoticeService mailNoticeService;
+
+    /**
+     * 成绩更正留痕 Mapper：单生撤回/重新发布时写入改前改后快照
+     */
+    private final GradeChangeLogMapper changeLogMapper;
+
     /**
      * 及格分数线
      */
     private static final BigDecimal PASS_SCORE = new BigDecimal("60");
+
+    /**
+     * 更正记录单次返回上限。
+     *
+     * <p>一门课一学期的更正通常是个位数，200 条足以覆盖整个学期；
+     * 不设上限时历史累积记录可能拖慢查询。</p>
+     */
+    private static final int MAX_CHANGE_LOG_SIZE = 200;
 
     /**
      * 教师批量录入成绩（保存为草稿）。
@@ -172,6 +191,10 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
             BusinessException.throwIf(existing != null
                     && !Constants.GRADE_STATUS_DRAFT.equals(existing.getStatus()),
                 ResultCode.GRADE_ALREADY_PUBLISHED);
+            // 防御历史脏数据：已有成绩的课程归属必须与本次操作课程一致
+            BusinessException.throwIf(existing != null
+                    && !Objects.equals(existing.getCourseId(), courseId),
+                ResultCode.NOT_COURSE_TEACHER);
 
             CourseGrade grade = existing != null ? existing : new CourseGrade();
             if (existing == null) {
@@ -287,7 +310,11 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
                 .set(CourseSelection::getStatus, Constants.SELECTION_FINISHED));
         }
 
-        // 5. 事务提交后推送「成绩发布」订阅消息
+        // 5. 补写「更正后重新发布」留痕：只针对上一次变更是「撤回更正」的成绩，
+        //    首次发布（无任何更正记录）不会产生多余日志
+        recordRepublishLogs(drafts);
+
+        // 6. 事务提交后推送「成绩发布」订阅消息
         List<Long> studentIds = drafts.stream()
             .map(CourseGrade::getStudentId)
             .filter(Objects::nonNull)
@@ -442,21 +469,221 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
     }
 
     /**
+     * 单个学生的成绩更正（已发布 → 草稿，仅影响该生）。
+     *
+     * <p><b>与整门课撤回的区别</b>：整门课撤回是「这节课的成绩都作废重录」，
+     * 而单生更正是「只有这个学生的分数有问题」。若用整门课撤回处理个别改分，
+     * 其余学生在撤回窗口期会看到自己的成绩消失，且重新发布时会再次收到
+     * 「成绩已发布」通知——这正是必须拆成两个动作的原因。</p>
+     *
+     * <p><b>刻意不回退 course_selection.status</b>：该生确实已修完课程，
+     * 只是分数在更正。回退为「已选课」会让课程重新出现在课表、重新参与
+     * 时间冲突检测，并使其失去教学评价参评资格。</p>
+     *
+     * <p><b>发布状态不变的部分</b>：其余学生仍保持已发布，页面会出现
+     * 「部分发布」的混合状态。这是预期结果——教师改完该生分数后点
+     * 「发布剩余 N 人」即可闭环，本次发布只会通知这一名学生。</p>
+     *
+     * @param courseId 课程ID
+     * @param gradeId  成绩记录ID
+     * @param reason   更正原因（必填，写入留痕）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void revokeStudentGrade(Long courseId, Long gradeId, String reason) {
+        Course course = courseMapper.selectCourseDetail(courseId);
+        BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
+        checkGradeAccess(course);
+
+        String trimmedReason = StrUtil.trim(reason);
+        BusinessException.throwIf(StrUtil.isBlank(trimmedReason),
+            ResultCode.GRADE_CHANGE_REASON_REQUIRED);
+
+        CourseGrade grade = baseMapper.selectById(gradeId);
+        // 同时校验课程归属：只凭 gradeId 就能改到他课成绩属于水平越权
+        BusinessException.throwIf(grade == null
+                || !Objects.equals(grade.getCourseId(), courseId),
+            ResultCode.GRADE_NOT_FOUND);
+        BusinessException.throwIf(!Constants.GRADE_STATUS_PUBLISHED.equals(grade.getStatus()),
+            ResultCode.GRADE_NOT_PUBLISHED);
+
+        // 1. 只把这一条改回草稿；清空 publishTime 必须用 LambdaUpdateWrapper.set(..., null)
+        //    where 里再带一次 status：并发下若已被其他操作改走，影响行数为 0，
+        //    此时不能继续写留痕，否则日志会记录一次未真正发生的更正
+        int updated = baseMapper.update(null, Wrappers.<CourseGrade>lambdaUpdate()
+            .eq(CourseGrade::getId, gradeId)
+            .eq(CourseGrade::getStatus, Constants.GRADE_STATUS_PUBLISHED)
+            .set(CourseGrade::getStatus, Constants.GRADE_STATUS_DRAFT)
+            .set(CourseGrade::getPublishTime, null));
+        BusinessException.throwIf(updated == 0, ResultCode.DATA_CONFLICT);
+
+        // 2. 留痕：改前分数取自更新前的快照，改后分数先留空，
+        //    待教师改完并重新发布时由 recordRepublishLogs 补写
+        GradeChangeLog changeLog = new GradeChangeLog();
+        changeLog.setGradeId(grade.getId());
+        changeLog.setSelectionId(grade.getSelectionId());
+        changeLog.setStudentId(grade.getStudentId());
+        changeLog.setCourseId(courseId);
+        changeLog.setSemesterId(grade.getSemesterId());
+        changeLog.setChangeType(Constants.GRADE_CHANGE_REVOKE);
+        changeLog.setBeforeStatus(Constants.GRADE_STATUS_PUBLISHED);
+        changeLog.setAfterStatus(Constants.GRADE_STATUS_DRAFT);
+        changeLog.setBeforeUsualScore(grade.getUsualScore());
+        changeLog.setBeforeExamScore(grade.getExamScore());
+        changeLog.setBeforeTotalScore(grade.getTotalScore());
+        changeLog.setReason(trimmedReason);
+        changeLog.setOperatorId(SecurityUtils.getUserId());
+        changeLog.setOperatorName(SecurityUtils.getUsername());
+        changeLogMapper.insert(changeLog);
+
+        // 3. 事务提交后通知该生，避免外部调用失败影响成绩状态
+        notifyGradeCorrecting(course, grade.getStudentId(), trimmedReason);
+
+        log.info("[成绩更正] 撤回单生成绩 courseId={}, gradeId={}, studentId={}, operator={}",
+            courseId, gradeId, grade.getStudentId(), SecurityUtils.getUsername());
+    }
+
+    /**
+     * 查询某门课的成绩更正记录，按时间倒序。
+     *
+     * <p>与成绩录入单同一套权限校验：管理员可查任意课程，教师只能查自己的课。</p>
+     */
+    @Override
+    public List<GradeChangeLogVO> listGradeChangeLogs(Long courseId) {
+        Course course = courseMapper.selectCourseDetail(courseId);
+        BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
+        checkGradeAccess(course);
+        return changeLogMapper.selectByCourse(courseId, MAX_CHANGE_LOG_SIZE);
+    }
+
+    /**
+     * 补写「更正后重新发布」的留痕。
+     *
+     * <p>只处理上一次变更类型为 REVOKE 的成绩：首次发布没有更正记录，
+     * 整门课撤回后再发布也不属于「单生更正」，都不应产生 PUBLISH 日志。</p>
+     *
+     * @param drafts 本次发布的成绩记录（发布前的快照）
+     */
+    private void recordRepublishLogs(List<CourseGrade> drafts) {
+        List<Long> gradeIds = drafts.stream()
+            .map(CourseGrade::getId)
+            .filter(Objects::nonNull)
+            .toList();
+        if (gradeIds.isEmpty()) {
+            return;
+        }
+        List<GradeChangeLog> logs = changeLogMapper.selectList(Wrappers.<GradeChangeLog>lambdaQuery()
+            .in(GradeChangeLog::getGradeId, gradeIds)
+            .orderByAsc(GradeChangeLog::getId));
+        if (logs.isEmpty()) {
+            return;
+        }
+        // 升序遍历后按 gradeId 覆盖，留下的就是每条成绩的最后一次变更
+        Map<Long, GradeChangeLog> lastByGrade = new LinkedHashMap<>();
+        logs.forEach(item -> lastByGrade.put(item.getGradeId(), item));
+
+        Map<Long, CourseGrade> gradeMap = drafts.stream()
+            .filter(g -> g.getId() != null)
+            .collect(Collectors.toMap(CourseGrade::getId, g -> g, (a, b) -> a));
+
+        Long operatorId = SecurityUtils.getUserId();
+        String operatorName = SecurityUtils.getUsername();
+        for (Map.Entry<Long, GradeChangeLog> entry : lastByGrade.entrySet()) {
+            if (!Constants.GRADE_CHANGE_REVOKE.equals(entry.getValue().getChangeType())) {
+                continue;
+            }
+            CourseGrade grade = gradeMap.get(entry.getKey());
+            if (grade == null) {
+                continue;
+            }
+            GradeChangeLog publishLog = new GradeChangeLog();
+            publishLog.setGradeId(grade.getId());
+            publishLog.setSelectionId(grade.getSelectionId());
+            publishLog.setStudentId(grade.getStudentId());
+            publishLog.setCourseId(grade.getCourseId());
+            publishLog.setSemesterId(grade.getSemesterId());
+            publishLog.setChangeType(Constants.GRADE_CHANGE_PUBLISH);
+            publishLog.setBeforeStatus(Constants.GRADE_STATUS_DRAFT);
+            publishLog.setAfterStatus(Constants.GRADE_STATUS_PUBLISHED);
+            publishLog.setBeforeUsualScore(grade.getUsualScore());
+            publishLog.setAfterUsualScore(grade.getUsualScore());
+            publishLog.setBeforeExamScore(grade.getExamScore());
+            publishLog.setAfterExamScore(grade.getExamScore());
+            publishLog.setBeforeTotalScore(grade.getTotalScore());
+            publishLog.setAfterTotalScore(grade.getTotalScore());
+            publishLog.setReason("更正后重新发布");
+            publishLog.setOperatorId(operatorId);
+            publishLog.setOperatorName(operatorName);
+            changeLogMapper.insert(publishLog);
+        }
+    }
+
+    /**
+     * 单生更正后通知该学生。
+     *
+     * <p>与成绩发布一致，注册在事务提交后执行：站内信是外部依赖，
+     * 若在事务内失败并触发回滚，会出现「通知已发、成绩未改」的不一致。</p>
+     *
+     * @param course    课程
+     * @param studentId 学生表主键
+     * @param reason    更正原因（告知学生当前状态，减少「我的成绩不见了」的误解）
+     */
+    private void notifyGradeCorrecting(Course course, Long studentId, String reason) {
+        if (studentId == null) {
+            return;
+        }
+        Runnable task = () -> {
+            Student student = studentMapper.selectById(studentId);
+            if (student == null || student.getUserId() == null) {
+                return;
+            }
+            try {
+                messageNoticeService.send(student.getUserId(), "GRADE", "成绩更正中",
+                    String.format("《%s》的成绩正在更正（原因：%s），暂时无法查看，"
+                        + "教师完成更正并重新发布后即可查看。", course.getCourseName(), reason),
+                    course.getId(), "GRADE");
+            } catch (Exception e) {
+                log.warn("[成绩更正] 发送站内信失败 studentId={}", studentId, e);
+            }
+        };
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            task.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                task.run();
+            }
+        });
+    }
+
+    /**
      * 定位选课记录：优先用 selectionId，其次用 studentId + 本课程（限 status = 1）。
      *
      * <p>两者都取不到时返回 null，由调用方统一报「未找到对应的选课记录」。</p>
      */
     private CourseSelection locateSelection(GradeInputDTO.GradeItemDTO item, Long courseId) {
+        CourseSelection selection;
         if (item.getSelectionId() != null) {
-            return selectionMapper.selectById(item.getSelectionId());
-        }
-        if (item.getStudentId() != null) {
-            return selectionMapper.selectOne(Wrappers.<CourseSelection>lambdaQuery()
+            // ⚠️ selectionId 由前端传入，仅凭它查出的记录可能属于别的课程。
+            // 若不做归属校验，教师可用「自己课程的 courseId + 他课的 selectionId」
+            // 通过 checkGradeAccess，进而覆盖他课已录入的成绩（水平越权）。
+            selection = selectionMapper.selectById(item.getSelectionId());
+        } else if (item.getStudentId() != null) {
+            selection = selectionMapper.selectOne(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getStudentId, item.getStudentId())
                 .eq(CourseSelection::getCourseId, courseId)
                 .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+        } else {
+            return null;
         }
-        return null;
+        if (selection == null) {
+            return null;
+        }
+        BusinessException.throwIf(!Objects.equals(selection.getCourseId(), courseId),
+            ResultCode.NOT_COURSE_TEACHER);
+        return selection;
     }
 
     /**
@@ -469,7 +696,15 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
     }
 
     /**
-     * Double → BigDecimal，保留 1 位小数；入参为 null 时返回 null
+     * Double → BigDecimal，四舍五入保留 1 位小数；入参为 null 时返回 null。
+     *
+     * <p>必须用 {@code BigDecimal.valueOf(double)} 而不是
+     * {@code new BigDecimal(double)}：后者会把 0.1 变成
+     * 0.1000000000000000055511151231257827，成绩计算出现尾巴。</p>
+     *
+     * <p>保留 null 语义：null 表示「该项尚未录入」，与 0 分是两回事——
+     * 保留 null 才能让总评在单边缺失时按已有成绩折算，也能让发布前的
+     * 完整性校验识别出「还有学生没录」。</p>
      */
     private BigDecimal toScore(Double score) {
         return score == null ? null
@@ -499,6 +734,15 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
 
     /**
      * 绩点换算（4.0 制分段）。
+     *
+     * <p>分段表：90+ → 4.0，85 → 3.7，82 → 3.3，78 → 3.0，75 → 2.7，
+     * 72 → 2.3，68 → 2.0，64 → 1.5，60 → 1.0，60 以下 → 0。</p>
+     *
+     * <p>用 if-else 链而不用 switch：这里是区间判断而非等值匹配，
+     * 且顺序即优先级，从高到低依次命中，颠倒顺序会算错。</p>
+     *
+     * <p>总评为 null（未录完）时返回 null 而不是 0：0 绩点意味着「挂科」，
+     * 与「还没算出来」是完全不同的语义，混用会把未完成的成绩统计成不及格。</p>
      *
      * @param total 总评成绩，可为 null
      * @return 绩点，总评为 null 时返回 null
@@ -533,6 +777,22 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
         return BigDecimal.valueOf(point).setScale(1, RoundingMode.HALF_UP);
     }
 
+    /**
+     * 分页查询成绩（管理端 / 教师端）。
+     *
+     * <p>四个条件全部「有值才生效」，可任意组合。分页参数经 {@code Pages} 归一化，
+     * 保证返回体里的 {@code current/size} 是合法值。</p>
+     *
+     * <p>注意：本方法<b>不按当前登录人过滤</b>，权限需由调用方（Controller 的
+     * {@code @PreAuthorize}）保证，仅管理员与教师可访问。</p>
+     *
+     * @param pageNum    页码
+     * @param pageSize   每页条数
+     * @param studentId  学生ID，为空不过滤
+     * @param courseId   课程ID，为空不过滤
+     * @param semesterId 学期ID，为空不过滤
+     * @param status     成绩状态（0 草稿 / 1 已发布 / 2 已归档），为空不过滤
+     */
     @Override
     public PageResult<CourseGrade> pageGrades(Long pageNum, Long pageSize, Long studentId,
                                               Long courseId, Long semesterId, Integer status) {
@@ -541,6 +801,21 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
         return PageResult.of(page);
     }
 
+    /**
+     * 生成当前学生的成绩单（含学分与绩点统计）。
+     *
+     * <p>只统计<b>已发布</b>的成绩：草稿成绩随时可能被老师修改，
+     * 让学生看到会造成「分数反复变化」的困惑，也可能被误解为最终结果。</p>
+     *
+     * <p>平均分按「有总评的课程」算术平均，平均绩点按<b>学分加权</b>：
+     * 加权才能反映「高学分课程对 GPA 影响更大」这一事实，
+     * 简单算术平均会让 1 学分和 4 学分的课等价。</p>
+     *
+     * <p>学生身份取自令牌，不接受前端传参，避免导出他人成绩单。</p>
+     *
+     * @param semesterId 学期ID，为空表示全部学期
+     * @return 成绩单数据
+     */
     @Override
     public GradeReportVO getStudentGradeReport(Long semesterId) {
         Long studentId = SecurityUtils.requireStudentId();
@@ -592,6 +867,19 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
         return vo;
     }
 
+    /**
+     * 查询课程成绩录入单（含草稿，不分页）。
+     *
+     * <p>成绩录入必须能看到全部学生，分页会让老师漏录；
+     * 但无限制地查全表又有风险，因此用 {@link #MAX_GRADE_SHEET_SIZE} 封顶 1000 条。
+     * 超过 1000 人的超大课程需要分批录入——这是刻意的取舍，
+     * 因为一次性加载并渲染上万人同样会让浏览器卡死。</p>
+     *
+     * <p>教师身份校验在 {@code checkGradeAccess} 中完成，非本人课程直接拒绝。</p>
+     *
+     * @param courseId 课程ID
+     * @return 成绩记录列表
+     */
     @Override
     public List<CourseGrade> listCourseGradeSheet(Long courseId) {
         Course course = courseMapper.selectCourseDetail(courseId);
@@ -661,13 +949,22 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
         // 4004 的语义正是「您不是该课程的授课教师」，与前端约定一致；
         // 2007 表示「角色本身无权做这类操作」，用于此处会让前端难以区分
         // 「角色不对」与「不是这门课的教师」两种情况。
+        // teacherId 为 null 时 Objects.equals(null, null) 会返回 true，
+        // 因此必须显式排除未关联教师档案的账号
         BusinessException.throwIf(!loginUser.isTeacher()
+                || loginUser.getTeacherId() == null
                 || !Objects.equals(course.getTeacherId(), loginUser.getTeacherId()),
             ResultCode.NOT_COURSE_TEACHER);
     }
 
     /**
      * 将成绩实体转换为成绩单条目。
+     *
+     * <p>「是否及格」用 {@link #isPassed} 统一判定而不是各处直接比 60 分：
+     * 及格线一旦调整（如某些课程 50 分及格），只需要改一处。</p>
+     *
+     * @param grade 成绩实体
+     * @return 成绩单条目
      */
     private GradeReportVO.CourseGrade toReportItem(CourseGrade grade) {
         GradeReportVO.CourseGrade item = new GradeReportVO.CourseGrade();

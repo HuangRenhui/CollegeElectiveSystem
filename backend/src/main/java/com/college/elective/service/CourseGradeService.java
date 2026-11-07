@@ -5,6 +5,7 @@ import com.college.elective.common.PageResult;
 import com.college.elective.dto.GradeInputDTO;
 import com.college.elective.entity.CourseGrade;
 import com.college.elective.vo.GpaTrendVO;
+import com.college.elective.vo.GradeChangeLogVO;
 import com.college.elective.vo.GradeReportVO;
 
 import java.util.List;
@@ -54,9 +55,38 @@ public interface CourseGradeService extends IService<CourseGrade> {
     /**
      * 撤回成绩发布（改回草稿状态）。
      *
+     * <p><b>面向整门课</b>：用于「发布后发现有误，整门课退回重录」。
+     * 若只想修改个别学生，请用 {@link #revokeStudentGrade(Long, Long, String)}，
+     * 避免全班成绩在撤回窗口期集体消失。</p>
+     *
      * @param courseId 课程ID
      */
     void revokeGrades(Long courseId);
+
+    /**
+     * 单个学生的成绩更正（已发布 → 草稿，仅影响该生）。
+     *
+     * <p><b>为什么不回退选课状态</b>：学生确实已修完这门课，只是成绩在更正。
+     * 若把 {@code course_selection.status} 退回 1（已选课），该课程会重新出现在
+     * 课表与时间冲突检测中，学生也会失去教学评价参评资格——为一个改分动作
+     * 引发这些连锁并不合理。</p>
+     *
+     * <p>每次更正都会写入 {@code grade_change_log}，记录改前/改后分数与原因；
+     * 教师修改完成后点「发布剩余」重新发布，同样会补一条 PUBLISH 记录。</p>
+     *
+     * @param courseId 课程ID
+     * @param gradeId  成绩记录ID
+     * @param reason   更正原因（必填，记入留痕）
+     */
+    void revokeStudentGrade(Long courseId, Long gradeId, String reason);
+
+    /**
+     * 查询某门课的成绩更正记录（按时间倒序）。
+     *
+     * @param courseId 课程ID
+     * @return 更正记录列表（含学号、姓名），无记录时返回空列表
+     */
+    List<GradeChangeLogVO> listGradeChangeLogs(Long courseId);
 
     /**
      * 分页查询成绩。
