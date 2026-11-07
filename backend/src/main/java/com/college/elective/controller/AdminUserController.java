@@ -5,18 +5,24 @@ import com.college.elective.common.PageResult;
 import com.college.elective.common.RedisKeys;
 import com.college.elective.common.Result;
 import com.college.elective.entity.SysLog;
+import com.college.elective.service.LoginLockService;
 import com.college.elective.service.SysLogService;
 import com.college.elective.service.SysUserService;
+import com.college.elective.vo.LoginLockVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 管理员系统管理接口：操作日志、密码重置、缓存开关。
  */
 @Tag(name = "11-系统管理（管理员）", description = "操作日志、密码重置、选课开关")
+@PreAuthorize("hasRole('ADMIN')")
 @RestController
 @RequestMapping("/admin/system")
 @RequiredArgsConstructor
@@ -24,6 +30,7 @@ public class AdminUserController {
 
     private final SysLogService sysLogService;
     private final SysUserService sysUserService;
+    private final LoginLockService loginLockService;
     private final StringRedisTemplate stringRedisTemplate;
 
     @Operation(summary = "分页查询操作日志")
@@ -68,5 +75,44 @@ public class AdminUserController {
     public Result<String> selectionSwitch() {
         String value = stringRedisTemplate.opsForValue().get(RedisKeys.SELECTION_SWITCH);
         return Result.success(value == null ? "on" : value);
+    }
+
+    // ==================== 登录失败锁定 ====================
+
+    @Operation(summary = "查询登录失败锁定",
+        description = "列出 Redis 中仍存在的失败计数：ACCOUNT 为「账号+来源IP」（阈值 5），IP 为「来源IP」跨账号累计（阈值 30）")
+    @GetMapping("/login-locks")
+    public Result<List<LoginLockVO>> loginLocks() {
+        return Result.success(loginLockService.listLocks());
+    }
+
+    @Operation(summary = "按账号解除登录锁定", description = "清除该账号在所有来源 IP 下的失败计数")
+    @OperationLog(module = "系统管理", operation = "解除登录锁定(账号)")
+    @DeleteMapping("/login-locks/account/{username}")
+    public Result<Integer> unlockAccount(@PathVariable String username) {
+        int removed = loginLockService.unlockAccount(username);
+        return Result.success(removed > 0
+            ? "已解除该账号的登录锁定（清理 " + removed + " 条计数）"
+            : "该账号当前未被锁定", removed);
+    }
+
+    @Operation(summary = "按来源IP解除登录锁定",
+        description = "清除该 IP 的跨账号计数，以及该 IP 下的账号维度计数")
+    @OperationLog(module = "系统管理", operation = "解除登录锁定(IP)")
+    @DeleteMapping("/login-locks/ip/{ip}")
+    public Result<Integer> unlockIp(@PathVariable String ip) {
+        int removed = loginLockService.unlockIp(ip);
+        return Result.success(removed > 0
+            ? "已解除该来源 IP 的登录锁定（清理 " + removed + " 条计数）"
+            : "该来源 IP 当前未被锁定", removed);
+    }
+
+    @Operation(summary = "清除全部登录失败计数",
+        description = "用于批量解封；会同时清空账号维度与 IP 维度，操作会记入审计日志")
+    @OperationLog(module = "系统管理", operation = "清除全部登录锁定")
+    @DeleteMapping("/login-locks")
+    public Result<Integer> unlockAll() {
+        int removed = loginLockService.unlockAll();
+        return Result.success("已清除全部登录失败计数（" + removed + " 条）", removed);
     }
 }
