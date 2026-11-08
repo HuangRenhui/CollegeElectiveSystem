@@ -1,6 +1,7 @@
 package com.college.elective.controller;
 
 import com.college.elective.aspect.OperationLog;
+import com.college.elective.common.BatchRunner;
 import com.college.elective.common.PageResult;
 import com.college.elective.common.Result;
 import com.college.elective.dto.CourseDTO;
@@ -8,21 +9,25 @@ import com.college.elective.dto.CourseQueryDTO;
 import com.college.elective.entity.Course;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.CourseService;
+import com.college.elective.vo.BatchResultVO;
 import com.college.elective.vo.StatisticsVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 管理员课程管理接口。
  *
- * <p>覆盖管理员侧的课程管理、统计看板与缓存运维：
- * 课程 CRUD、成绩分布统计、课程缓存预热（{@code preloadCourseCache}）
- * 与选课人数同步（{@code syncSelectionCount}）。</p>
+ * <p>覆盖管理员侧的课程管理、统计看板与人数运维：
+ * 课程 CRUD、成绩分布统计与选课人数重算（{@code syncSelectionCount}）。</p>
  */
-@Tag(name = "05-课程管理（管理员）", description = "课程 CRUD、状态变更、缓存预热、统计")
+@Tag(name = "05-课程管理（管理员）", description = "课程 CRUD、状态变更、人数重算、统计")
+@PreAuthorize("hasRole('ADMIN')")
 @RestController
 @RequestMapping("/admin/courses")
 @RequiredArgsConstructor
@@ -74,20 +79,31 @@ public class AdminCourseController {
         return Result.success("课程状态更新成功", null);
     }
 
-    @Operation(summary = "预热选课缓存", description = "将课程余量与已选学生写入 Redis，提升选课性能")
-    @OperationLog(module = "选课管理", operation = "预热课程缓存")
-    @PostMapping("/cache/preload")
-    public Result<Void> preloadCache(@RequestParam(required = false) Long semesterId) {
-        selectionService.preloadCourseCache(semesterId);
-        return Result.success("缓存预热完成", null);
+    @Operation(summary = "批量变更课程状态", description = "0-下架 1-正常 2-已结课")
+    @OperationLog(module = "课程管理", operation = "批量变更课程状态")
+    @PostMapping("/batch/status")
+    public Result<BatchResultVO> batchStatus(@RequestBody List<Long> ids,
+                                             @RequestParam Integer status) {
+        BatchResultVO result = BatchRunner.run(ids, id -> courseService.updateStatus(id, status),
+            id -> courseService.getCourseDetail(id).getCourseName());
+        return Result.success(result.summary("批量变更课程状态"), result);
     }
 
-    @Operation(summary = "手动同步选课人数")
-    @OperationLog(module = "选课管理", operation = "同步选课人数")
+    @Operation(summary = "批量删除课程", description = "已有人选课的课程会失败，逐条返回原因")
+    @OperationLog(module = "课程管理", operation = "批量删除课程")
+    @PostMapping("/batch/delete")
+    public Result<BatchResultVO> batchDelete(@RequestBody List<Long> ids) {
+        BatchResultVO result = BatchRunner.run(ids, courseService::deleteCourse,
+            id -> courseService.getCourseDetail(id).getCourseName());
+        return Result.success(result.summary("批量删除课程"), result);
+    }
+
+    @Operation(summary = "重算选课人数", description = "按 course_selection 真实记录数校正 course.selected_count")
+    @OperationLog(module = "选课管理", operation = "重算选课人数")
     @PostMapping("/selection/sync")
     public Result<Void> syncSelection() {
         selectionService.syncSelectionCount();
-        return Result.success("选课人数同步完成", null);
+        return Result.success("选课人数重算完成", null);
     }
 
     @Operation(summary = "首页统计数据")

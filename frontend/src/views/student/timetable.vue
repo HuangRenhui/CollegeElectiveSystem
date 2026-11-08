@@ -6,41 +6,38 @@
       </el-select>
       <el-button type="primary" @click="loadData">刷新课表</el-button>
       <div class="search-bar__spacer"></div>
+      <span class="text-muted" style="font-size: 12px">点击课程卡片可查看详情</span>
       <el-tag type="info" effect="plain">共 {{ timetableList.length }} 个上课时段</el-tag>
     </div>
 
-    <el-card shadow="never" v-loading="loading">
-      <template #header>
-        <div class="card-header">
-          <span>我的课表</span>
-          <span class="text-muted" style="font-size: 12px">点击课程卡片可查看详情</span>
+    <el-card shadow="never" v-loading="loading" class="timetable-card">
+      <!-- 课表在卡片内滚动，列头 sticky 固定在顶部，页面本身不再出现外层滚动条 -->
+      <div class="timetable-scroll">
+        <div class="timetable-grid">
+          <div class="timetable-grid__header">节次</div>
+          <div v-for="day in DAY_LABELS" :key="day" class="timetable-grid__header">{{ day }}</div>
+
+          <template v-for="section in maxSection" :key="section">
+            <div class="timetable-grid__section">
+              <div>
+                <div>第{{ section }}节</div>
+                <div style="font-size: 10px; font-weight: 400">{{ SECTION_TIMES[section - 1] }}</div>
+              </div>
+            </div>
+            <div v-for="day in 7" :key="`${day}-${section}`" class="timetable-grid__cell">
+              <div
+                v-if="cellCourse(day, section)"
+                class="timetable-grid__course"
+                :style="{ background: courseColor(cellCourse(day, section).courseId) }"
+                @click="openDetail(cellCourse(day, section))"
+              >
+                <strong>{{ cellCourse(day, section).courseName }}</strong>
+                <div>{{ cellCourse(day, section).teacherName }}</div>
+                <div>{{ cellCourse(day, section).location }}</div>
+              </div>
+            </div>
+          </template>
         </div>
-      </template>
-
-      <div class="timetable-grid">
-        <div class="timetable-grid__header">节次</div>
-        <div v-for="day in DAY_LABELS" :key="day" class="timetable-grid__header">{{ day }}</div>
-
-        <template v-for="section in maxSection" :key="section">
-          <div class="timetable-grid__section">
-            <div>
-              <div>第{{ section }}节</div>
-              <div style="font-size: 10px; font-weight: 400">{{ SECTION_TIMES[section - 1] }}</div>
-            </div>
-          </div>
-          <div v-for="day in 7" :key="`${day}-${section}`" class="timetable-grid__cell">
-            <div
-              v-if="cellCourse(day, section)"
-              class="timetable-grid__course"
-              :style="{ background: courseColor(cellCourse(day, section).courseId) }"
-              @click="openDetail(cellCourse(day, section))"
-            >
-              <strong>{{ cellCourse(day, section).courseName }}</strong>
-              <div>{{ cellCourse(day, section).teacherName }}</div>
-              <div>{{ cellCourse(day, section).location }}</div>
-            </div>
-          </div>
-        </template>
       </div>
 
       <el-empty v-if="!loading && !timetableList.length" description="本学期暂无课程安排，快去选课吧~" />
@@ -140,5 +137,38 @@ function openDetail(course) {
 <style lang="scss" scoped>
 .search-bar__spacer {
   flex: 1;
+}
+
+/* 卡片撑满视口剩余高度，滚动只发生在课表内部 */
+.page-container > .timetable-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-container > .timetable-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.timetable-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 原样式 overflow:hidden 会形成滚动容器，导致 sticky 失效，这里放开 */
+.timetable-grid {
+  overflow: visible;
+}
+
+/* 列头固定在课表滚动区域顶部 */
+.timetable-grid__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 </style>

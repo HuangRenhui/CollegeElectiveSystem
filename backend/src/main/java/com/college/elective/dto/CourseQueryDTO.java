@@ -40,6 +40,6 @@ public class CourseQueryDTO {
     @Schema(description = "是否只看有余量的课程")
     private Boolean onlyAvailable;
 
-    @Schema(description = "是否只看未选的课程（学生视角）")
-    private Boolean onlyUnselected;
+    @Schema(description = "排除该学生已选修的课程（同学期 status=1），教务代选与学生选课列表用")
+    private Long excludeStudentId;
 }

@@ -63,6 +63,18 @@
         ORDER BY cs.day_of_week, cs.start_section
     </select>
 
+    <!-- 抽签快照：整学期排课一次取回，供纯内存撞课判定 -->
+    <select id="selectBySemesterId" resultType="com.college.elective.entity.CourseSchedule">
+        SELECT
+        <include refid="scheduleColumns"/>,
+        c.course_name AS courseName
+        FROM course_schedule cs
+        LEFT JOIN course c ON c.id = cs.course_id AND c.deleted = 0
+        WHERE cs.deleted = 0
+        AND cs.semester_id = #{semesterId}
+        ORDER BY cs.course_id, cs.day_of_week, cs.start_section
+    </select>
+
     <!--
       批量查询可能冲突的排课：一次取回「同教师的排课」与「同批教室的排课」，
       由上层在内存中做时段比对，避免逐条排课调用统计接口造成 N+1。

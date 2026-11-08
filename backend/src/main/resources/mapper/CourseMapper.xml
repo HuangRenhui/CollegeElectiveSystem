@@ -50,6 +50,19 @@
         <if test="query.onlyAvailable != null and query.onlyAvailable">
             AND c.selected_count &lt; c.max_capacity
         </if>
+        <!-- 排除该学生已选修或已修完的课程（同学期 status = 1/2）：
+             status=1 重复选会撞唯一键，status=2 已绑定成绩不可再选；
+             已退选（status=0）不拦，允许重新代选复用原记录 -->
+        <if test="query.excludeStudentId != null">
+            AND NOT EXISTS (
+                SELECT 1 FROM course_selection sel
+                WHERE sel.course_id = c.id
+                  AND sel.student_id = #{query.excludeStudentId}
+                  AND sel.semester_id = c.semester_id
+                  AND sel.status IN (1, 2)
+                  AND sel.deleted = 0
+            )
+        </if>
         ORDER BY c.semester_id DESC, c.id DESC
     </select>
 

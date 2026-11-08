@@ -9,9 +9,7 @@ import com.college.elective.common.BusinessException;
 import com.college.elective.common.Constants;
 import com.college.elective.common.PageResult;
 import com.college.elective.common.Pages;
-import com.college.elective.common.RedisValueUtils;
 import com.college.elective.common.ScheduleConflictUtils;
-import com.college.elective.common.RedisKeys;
 import com.college.elective.common.ResultCode;
 import com.college.elective.dto.CourseDTO;
 import com.college.elective.dto.CourseQueryDTO;
@@ -40,12 +38,10 @@ import com.college.elective.vo.StatisticsVO;
 import com.college.elective.vo.TimetableVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -73,7 +69,6 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
     private final SysUserMapper userMapper;
     private final ClassroomMapper classroomMapper;
     private final DepartmentMapper departmentMapper;
-    private final StringRedisTemplate stringRedisTemplate;
 
     /** 成绩 Mapper：统计成绩分布（首页看板用，全校已录入成绩的分段人数） */
     private final CourseGradeMapper gradeMapper;
@@ -82,6 +77,15 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         1, "周一", 2, "周二", 3, "周三", 4, "周四",
         5, "周五", 6, "周六", 7, "周日");
 
+    /**
+     * 分页查询课程（管理端 / 通用）。
+     *
+     * <p>在拦截器层归一化之外，这里再显式归一化一次：本方法要把
+     * {@code current/size} 回显给前端，若直接用原始入参构造 {@code Page}，
+     * 前端分页器会收到 {@code pageSize=-1} 这类非法值。</p>
+     *
+     * @param query 查询条件（学期、院系、教师、关键字、状态等）
+     */
     @Override
     public PageResult<Course> pageCourses(CourseQueryDTO query) {
         // 分页插件已统一收敛越界参数，此处再归一化一次，保证返回体里的 current/size 与预期一致
@@ -93,94 +97,42 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
     }
 
     /**
-     * 用 Redis 实时余量覆盖数据库记录，保证展示与选课结果一致。
+     * 回填课程剩余名额。
      *
-     * <p><b>为什么需要这个方法</b></p>
-     * <p>课程的剩余容量（{@code remainingCapacity}）是选课业务中的高频读取字段，
-     * 但在数据库里它并非独立字段，而是由 {@code 最大容量 - 已选人数} 推算得出。
-     * 若每次查询都依赖数据库的 {@code selected_count}，会有两个问题：</p>
-     * <ul>
-     *   <li><b>数据延迟</b>：选课高峰期 {@code selected_count} 采用异步或批量回写，
-     *       数据库中的值可能滞后于真实情况，导致学生看到「还有名额」但提交时被拒；</li>
-     *   <li><b>写入压力</b>：若改为每次选课都实时更新数据库，会对课程表产生大量行锁竞争。</li>
-     * </ul>
-     * <p>因此系统采用「<b>Redis 承载实时余量、数据库作为持久化底账</b>」的方案。
-     * 本方法的作用就是在返回课程数据前，将 Redis 中的权威余量回填到实体上，
-     * 使前端展示的余量与选课接口的判定结果保持一致。</p>
+     * <p>本分支只保留「志愿 + 抽签」，名额在抽签阶段一次性写定，
+     * 运行期不存在抢占扣减，因此余量直接按数据库口径计算：
+     * {@code max_capacity - selected_count}，并用 {@code Math.max(..., 0)} 兜底避免负数。</p>
      *
-     * <p><b>取值策略（Redis 优先，数据库兜底）</b></p>
-     * <ol>
-     *   <li>Redis 中存在 {@code elective:course:capacity:{courseId}} → 以其为准。
-     *       该值由选课/退课的 Lua 脚本原子维护，是当前最精确的余量；</li>
-     *   <li>Redis 中不存在该 Key → 说明缓存尚未预热（如服务刚启动、
-     *       课程为新建、或缓存被淘汰），此时退化为
-     *       {@code maxCapacity - selectedCount} 的数据库推算值，并用
-     *       {@code Math.max(..., 0)} 兜底，避免出现负余量。</li>
-     * </ol>
+     * <p>不再维护 Redis 容量缓存的原因：抽签模式没有并发扣减，
+     * 一份缓存只会带来「缓存与库不一致」的口径漂移风险，而无法带来性能收益。</p>
      *
-     * <p><b>性能考量</b></p>
-     * <p>本方法在分页查询与详情查询中都会被调用，属于请求链路的关键路径，
-     * 因此刻意做了两点优化：</p>
-     * <ul>
-     *   <li>使用 {@code multiGet} 一次批量拉取全部课程的余量，
-     *       将 N 次 Redis 往返合并为 1 次，避免循环内单次读取造成的网络开销；</li>
-     *   <li>不逐条校验 Key 是否存在（避免 {@code hasKey} + {@code get} 的两次往返），
-     *       直接依据 {@code multiGet} 返回的 {@code null} 判定缺失。</li>
-     * </ul>
-     * <p>注意：{@code multiGet} 返回的列表顺序与传入的 Key 顺序严格对应，
-     * 但列表本身可能为 {@code null}（Redis 无返回时），故下方做了空值保护。</p>
-     *
-     * <p><b>调用场景</b></p>
-     * <ul>
-     *   <li>{@link #pageCourses} —— 课程列表分页，逐条回填；</li>
-     *   <li>{@link #getCourseDetail} —— 课程详情，单条回填。</li>
-     * </ul>
+     * <p><b>调用场景</b>：{@link #pageCourses}（列表逐条回填）、
+     * {@link #getCourseDetail}（详情单条回填）。</p>
      *
      * @param courses 待回填余量的课程列表，允许为 {@code null} 或空集合
      */
     private void fillRemainingCapacity(List<Course> courses) {
-        // 空集合直接返回，避免后续无意义的 Redis 请求
         if (courses == null || courses.isEmpty()) {
             return;
         }
-
-        // 批量构造 Redis Key，保持与 courses 的索引一一对应
-        List<String> keys = courses.stream()
-                .map(c -> RedisKeys.COURSE_CAPACITY + c.getId())
-                .collect(Collectors.toList());
-
-        // 一次请求取回全部余量，返回列表的索引与 keys 严格对应
-        List<String> values = stringRedisTemplate.opsForValue().multiGet(keys);
-
-        List<Long> dirtyCourseIds = new ArrayList<>();
-        for (int i = 0; i < courses.size(); i++) {
-            Course course = courses.get(i);
-            // multiGet 可能整体返回 null，需先判空再按下标取值
-            String value = values == null ? null : values.get(i);
-
-            // 命中缓存：以 Redis 中的实时余量为准；
-            // 值被写脏（非数字/负数）时按「缓存未命中」处理，不能直接 parseInt 让列表接口 500
-            Integer cached = RedisValueUtils.parseNonNegativeInt(value);
-            if (cached != null) {
-                course.setRemainingCapacity(cached);
-            } else {
-                if (value != null) {
-                    dirtyCourseIds.add(course.getId());
-                }
-                // 未命中缓存：退化为数据库推算值，并保证余量不为负数
-                int maxCapacity = course.getMaxCapacity() == null ? 0 : course.getMaxCapacity();
-                int selected = course.getSelectedCount() == null ? 0 : course.getSelectedCount();
-                course.setRemainingCapacity(Math.max(maxCapacity - selected, 0));
-            }
-        }
-
-        // 按请求汇总一条告警，而不是逐门课程打印：
-        // 一个持续被写脏的 key 会让列表接口每次请求都刷出 N 条 warn，把日志淹没
-        if (!dirtyCourseIds.isEmpty()) {
-            log.warn("检测到非法的课程余量缓存值，已按数据库推算兜底 courseIds={}", dirtyCourseIds);
+        for (Course course : courses) {
+            int maxCapacity = course.getMaxCapacity() == null ? 0 : course.getMaxCapacity();
+            int selected = course.getSelectedCount() == null ? 0 : course.getSelectedCount();
+            course.setRemainingCapacity(Math.max(maxCapacity - selected, 0));
         }
     }
 
+    /**
+     * 查询课程详情（含排课列表与排课文本）。
+     *
+     * <p>一次性把排课装入返回体，避免前端为「课程详情」再发一次排课请求。
+     * {@code scheduleText} 是给列表/卡片直接展示用的拼接串
+     * （如「周一 第1-2节 A栋101；周三 第3-4节 B栋205」），
+     * 前端仍需结构化数据时用 {@code schedules}。</p>
+     *
+     * @param id 课程ID
+     * @return 课程详情
+     */
     @Override
     public Course getCourseDetail(Long id) {
         Course course = baseMapper.selectCourseDetail(id);
@@ -192,6 +144,18 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         return course;
     }
 
+    /**
+     * 把排课列表拼成一句可直接展示的文本。
+     *
+     * <p>无排课时返回「暂无排课」而不是空串：列表页出现空白容易被理解为
+     * 「数据没加载出来」，明确告知「没有排课」更符合实际语义。</p>
+     *
+     * <p>星期未知时回退「待定」，楼栋/房间为空时按空串拼接，
+     * 保证线上课（无教室）也能正常展示成「周一 第1-2节 」而不是 NPE。</p>
+     *
+     * @param schedules 排课列表，可为 {@code null}
+     * @return 拼接后的排课文本
+     */
     private String buildScheduleText(List<CourseSchedule> schedules) {
         if (schedules == null || schedules.isEmpty()) {
             return "暂无排课";
@@ -213,6 +177,16 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         // 此处显式校验，避免依赖 DTO 上的注解校验被绕过时创建出无学期的课程
         BusinessException.throwIf(dto.getSemesterId() == null, ResultCode.PARAM_ERROR, "所属学期不能为空");
 
+        // 数值字段同样在服务层兜底：Excel 导入、内部调用不经过 Controller 的 @Valid，
+        // 只靠 DTO 注解会插入「学分 0 / 学时 0 / 容量 0」的脏课程
+        BusinessException.throwIf(dto.getCredit() == null
+                        || dto.getCredit().compareTo(new BigDecimal("0.5")) < 0,
+                ResultCode.PARAM_ERROR, "学分不能小于 0.5");
+        BusinessException.throwIf(dto.getHours() == null || dto.getHours() < 1,
+                ResultCode.PARAM_ERROR, "总学时必须大于 0");
+        BusinessException.throwIf(dto.getMaxCapacity() == null || dto.getMaxCapacity() < 1,
+                ResultCode.PARAM_ERROR, "课程容量必须大于 0");
+
         validateCourseCodeUnique(dto.getCourseCode(), dto.getSemesterId(), null);
         validateScheduleConflict(dto);
 
@@ -226,11 +200,6 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         save(course);
 
         saveSchedules(course.getId(), course.getSemesterId(), dto.getSchedules());
-
-        // 新课程立即写入 Redis 余量。
-        // 必须带 TTL：与预热路径（preloadCourseCache）保持同一生命周期，
-        // 否则该 key 永不过期，Redis 内存淘汰策略下会变成「不确定何时消失」的悬空状态
-        writeCapacityCache(course.getId(), course.getMaxCapacity());
 
         log.info("新增课程成功: {} ({})", course.getCourseName(), course.getCourseCode());
         return course.getId();
@@ -270,7 +239,9 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         course.setId(dto.getId());
         course.setVersion(exist.getVersion());
         course.setSelectedCount((int) selected);
-        updateById(course);
+        // 乐观锁命中冲突时 updateById 返回 false（影响行数为 0）。
+        // 若不检查，接口会返回成功但数据没变，管理员只能靠「刷新后发现没改」察觉
+        BusinessException.throwIf(!updateById(course), ResultCode.DATA_CONFLICT);
 
         // 重建排课：排课依赖 semester_id 关联学期，若写入 null，
         // 将导致按学期查询课表时丢失该课程的排课，故统一使用上方解析出的学期
@@ -280,36 +251,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
             saveSchedules(dto.getId(), semesterId, dto.getSchedules());
         }
 
-        // 容量变化时更新 Redis 余量（同样带 TTL，口径与预热路径一致）
-        writeCapacityCache(dto.getId(), Math.max(maxCapacity - (int) selected, 0));
-
         log.info("修改课程成功: id={}, {}", dto.getId(), dto.getCourseName());
-    }
-
-    /**
-     * 写入课程余量缓存，并设置与预热路径一致的过期时间。
-     *
-     * <p><b>为什么必须带 TTL</b>：课程容量 key 与「已选学生集合」共享生命周期。
-     * 若此处写入不带 TTL，而集合 key 由选课脚本带 TTL 写入，
-     * 两者就会在过期时间上错位——容量常驻、集合消失，
-     * 表现为「余量始终正常但学生被判为未选」。
-     * 统一走本方法可避免新增/修改课程与预热/选课两条路径的 TTL 口径漂移。</p>
-     *
-     * @param courseId  课程ID
-     * @param remaining 剩余容量，为 {@code null} 时不写缓存（由查询侧按数据库兜底）
-     */
-    private void writeCapacityCache(Long courseId, Integer remaining) {
-        if (courseId == null) {
-            return;
-        }
-        if (remaining == null) {
-            log.warn("课程剩余容量为空，跳过余量缓存写入 courseId={}", courseId);
-            return;
-        }
-        stringRedisTemplate.opsForValue().set(
-                RedisKeys.COURSE_CAPACITY + courseId,
-                String.valueOf(Math.max(remaining, 0)),
-                Duration.ofMinutes(RedisKeys.DEFAULT_CACHE_MINUTES));
     }
 
     /**
@@ -346,6 +288,20 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         }
     }
 
+    /**
+     * 批量写入课程排课记录。
+     *
+     * <p>逐个 {@code insert} 而非 {@code saveBatch}：排课条数通常只有 1~3 条，
+     * 批处理的准备开销反而更大。</p>
+     *
+     * <p>星期/节次由 {@code validateScheduleField} 与冲突校验保证合法，
+     * 此处只兜默认值：起始周 1、结束周 16、周类型「全周」。
+     * 空列表直接返回，表示「本次不排课」，不抛异常。</p>
+     *
+     * @param courseId   课程ID
+     * @param semesterId 学期ID，随课程冗余写入便于按学期查排课
+     * @param schedules  排课列表，可为 {@code null}
+     */
     private void saveSchedules(Long courseId, Long semesterId, List<CourseScheduleDTO> schedules) {
         if (schedules == null || schedules.isEmpty()) {
             return;
@@ -365,6 +321,16 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         }
     }
 
+    /**
+     * 校验「同一学期内课程编号唯一」。
+     *
+     * <p>唯一范围是「学期 + 课程编号」而不是全局：同一门课在不同学期应该
+     * 是两条记录，全局唯一会让课程无法跨学期复用编号。</p>
+     *
+     * @param courseCode 课程编号
+     * @param semesterId 学期ID
+     * @param excludeId  修改时排除自身ID，新增时传 {@code null}
+     */
     private void validateCourseCodeUnique(String courseCode, Long semesterId, Long excludeId) {
         Long count = baseMapper.selectCount(Wrappers.<Course>lambdaQuery()
                 .eq(Course::getCourseCode, courseCode)
@@ -374,6 +340,23 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
                 "同一学期下课程编号 " + courseCode + " 已存在");
     }
 
+    /**
+     * 排课冲突校验入口（新增与修改课程共用）。
+     *
+     * <p>四步的顺序是有意安排的，颠倒会报出误导性的错误：</p>
+     * <ol>
+     *   <li><b>先校验字段合法性</b>：若先判重叠，非法区间（如开始节次大于结束节次）
+     *       会先触发「时段重叠」，把真正的问题（字段填错）掩盖掉；</li>
+     *   <li><b>再判课程内部重叠</b>：同一门课自己的多个时段不能撞车；</li>
+     *   <li><b>最后判教师 / 教室冲突</b>：先一次性预取该学期相关排课再内存比对，
+     *       避免在时段循环里逐条查库造成 N+1；</li>
+     *   <li><b>教室容量单独校验</b>：容量不足是业务约束而非「冲突」，
+     *       不能只记录警告后放过，否则课程能保存但学生坐不下。</li>
+     * </ol>
+     *
+     * <p>区间交叉的统一判定在 {@code ScheduleConflictUtils.isConflict}，
+     * 本类只负责编排顺序，不要在别处另写一套重叠逻辑。</p>
+     */
     @Override
     public void validateScheduleConflict(CourseDTO dto) {
         List<CourseScheduleDTO> list = dto.getSchedules();
@@ -526,6 +509,18 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
 
 
 
+    /**
+     * 删除课程（有学生选课时拒绝，避免「课没了、记录还在」）。
+     *
+     * <p><b>为什么删除前要改写课程编号</b>：{@code (course_code, semester_id)} 上有唯一索引，
+     * 逻辑删除只是把 {@code deleted} 置 1，索引项仍然存在——不改写编号的话，
+     * 同一学期永远无法再创建同编号的课程。这里把编号改成
+     * {@code #D{id}#原编号}（超出 30 字符截断，主键在前保证唯一），
+     * 既能释放唯一键，又能从墓碑值反查原名。请勿把它"优化"掉。</p>
+     *
+     * <p>删除顺序：先改写编号释放唯一键 → 再逻辑删除课程 → 最后物理删除排课，
+     * 全部在同一事务内，避免出现「课程已删但排课残留」。</p>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteCourse(Long id) {
@@ -540,19 +535,36 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
                     "该课程已有 " + selectedCount + " 名学生选课，请先结课或下架，不能直接删除");
         }
 
+        // 逻辑删除后唯一键 (course_code, semester_id) 仍被占用：
+        // 若不改写编号，同一学期永远无法再创建同编号课程。
+        // 墓碑值带主键，天然唯一；列上限 30，超出时截断（主键在前，唯一性不受影响）。
+        String tombstone = "#D" + id + "#" + course.getCourseCode();
+        Course rename = new Course();
+        rename.setId(id);
+        rename.setCourseCode(tombstone.length() > 30 ? tombstone.substring(0, 30) : tombstone);
+        updateById(rename);
+
         removeById(id);
         scheduleMapper.delete(Wrappers.<CourseSchedule>lambdaQuery()
                 .eq(CourseSchedule::getCourseId, id));
 
-        // 清理 Redis 缓存
-        stringRedisTemplate.delete(List.of(
-                RedisKeys.COURSE_CAPACITY + id,
-                RedisKeys.COURSE_SELECTED + id,
-                RedisKeys.COURSE_INFO + id));
+        // 清理课程详情缓存（余量与已选集合已不再缓存，无需处理）
 
         log.info("删除课程成功: id={}, {}", id, course.getCourseName());
     }
 
+    /**
+     * 变更课程状态（0 已结课 / 1 正常 / 2 已下架）。
+     *
+     * <p>只更新 {@code status} 一个字段，用最小更新对象写库，
+     * 避免把并发修改的其它字段一起覆盖回去。</p>
+     *
+     * <p>状态取值范围在服务层校验，而不是只靠前端下拉：
+     * 非法值落库后，课程列表的所有 {@code status} 判断都会失效。</p>
+     *
+     * @param id     课程ID
+     * @param status 目标状态
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateStatus(Long id, Integer status) {
@@ -570,6 +582,15 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         log.info("课程状态变更: id={}, status={}", id, status);
     }
 
+    /**
+     * 查询课程的全部排课记录。
+     *
+     * <p>不做权限校验，因为排课信息本身是公开的（学生选课前必须看得到上课时间）；
+     * 涉及学生名单等敏感数据时才需要校验归属。</p>
+     *
+     * @param courseId 课程ID
+     * @return 排课列表，无排课时为空集合
+     */
     @Override
     public List<CourseSchedule> listSchedules(Long courseId) {
         return scheduleMapper.selectByCourseId(courseId);
@@ -599,7 +620,9 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
     /**
      * 校验当前用户是否有权访问指定课程的数据。
      *
-     * <p>管理员不受限；教师仅能访问自己授课的课程，越权返回 403。</p>
+     * <p>管理员不受限；教师仅能访问自己授课的课程。越权统一返回
+     * {@link ResultCode#NOT_COURSE_TEACHER}（4004），与成绩单接口保持同一口径：
+     * 2007 表示「角色本身无权做这类操作」，无法区分「不是这门课的教师」。</p>
      *
      * @param course 课程实体
      */
@@ -609,14 +632,32 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
             return;
         }
         BusinessException.throwIf(!loginUser.isTeacher()
+                        || loginUser.getTeacherId() == null
                         || !Objects.equals(course.getTeacherId(), loginUser.getTeacherId()),
-                ResultCode.ROLE_NOT_ALLOWED, "无权查看该课程的学生名单");
+                ResultCode.NOT_COURSE_TEACHER);
     }
 
     // ==================================================================
     //  课表
     // ==================================================================
 
+    /**
+     * 查询学生的课表（按排课时段展开）。
+     *
+     * <p>返回的是「一个排课时段一条记录」，不是「一门课一条」：
+     * 一门课若周三、周五各上一次，就会返回两条，前端按星期-节次网格渲染。
+     * 因此 {@code courseMap} 要按 {@code courseId} 回查课程信息，避免重复查询。</p>
+     *
+     * <p>学期为空时回退当前学期；连当前学期都没设置则返回空列表，
+     * 不抛异常——「还没设置学期」是配置状态，不是错误。</p>
+     *
+     * <p>只统计 {@code status=SELECTED} 的选课记录：已退选的课程不应出现在课表上。
+     * 三处批量查询（课程、教师名、排课）都是为了避免 N+1。</p>
+     *
+     * @param studentId  学生ID
+     * @param semesterId 学期ID，为空取当前学期
+     * @return 课表条目列表
+     */
     @Override
     public List<TimetableVO> getStudentTimetable(Long studentId, Long semesterId) {
         Long effectiveSemester = semesterId != null ? semesterId : semesterService.getCurrentSemesterId();
@@ -650,6 +691,19 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         return result;
     }
 
+    /**
+     * 查询教师的授课课表。
+     *
+     * <p>与 {@link #getStudentTimetable} 结构相同，区别是不需要选课记录
+     * （教师授课即可见，无「已选状态」概念），因此 {@code selection} 传 {@code null}。</p>
+     *
+     * <p>只查本学期该教师的课程，不按课程状态过滤：已结课/已下架课程
+     * 仍在学期内时也应出现在历史课表里。</p>
+     *
+     * @param teacherId  教师ID
+     * @param semesterId 学期ID，为空取当前学期
+     * @return 课表条目列表
+     */
     @Override
     public List<TimetableVO> getTeacherTimetable(Long teacherId, Long semesterId) {
         Long effectiveSemester = semesterId != null ? semesterId : semesterService.getCurrentSemesterId();
@@ -749,6 +803,24 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         return course.getTeacherId() == null ? null : teacherNameMap.get(course.getTeacherId());
     }
 
+    /**
+     * 把一条排课记录转换为课表条目。
+     *
+     * <p>只有学生视角会传 {@code selection}，用于标记 {@code dropped}；
+     * 教师视角传 {@code null}，此时恒为「未退选」。</p>
+     *
+     * <p>{@code course} 允许为 {@code null}（课程已被删除但排课残留），
+     * 此时只填充时段与地点，不填课程名——总比整个课表查询失败要好。</p>
+     *
+     * <p>地点由「楼栋 + 房间号」拼接，两者都可能为空（线上课），
+     * 因此用 {@code blankToDefault} 而非直接相加，避免出现 "nullnull"。</p>
+     *
+     * @param schedule    排课记录
+     * @param course      课程，可为 {@code null}
+     * @param selection   选课记录，教师视角为 {@code null}
+     * @param teacherName 教师姓名，可能为 {@code null}
+     * @return 课表条目
+     */
     private TimetableVO toTimetableVO(CourseSchedule schedule, Course course, CourseSelection selection,
                                       String teacherName) {
         TimetableVO vo = new TimetableVO();
@@ -776,6 +848,24 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
     //  统计
     // ==================================================================
 
+    /**
+     * 首页统计面板数据。
+     *
+     * <p>统计口径分两类：</p>
+     * <ul>
+     *   <li><b>全局量</b>（学生数、教师数、课程数、院系数）不按学期过滤，
+     *       因为这些是组织规模，不会随时间减少；</li>
+     *   <li><b>学期量</b>（选课数、本学期课程数、热门课程、院系分布、成绩分布）
+     *       按 {@code effectiveSemester} 过滤，学期为空时回退当前学期。</li>
+     * </ul>
+     *
+     * <p>成绩分布刻意传 {@code courseId=null}：首页要的是全校分布，
+     * 不是某一门课。SQL 内用 LEFT JOIN 分数段常量表，保证没有数据的区间也返回 0，
+     * 前端图表无需补零；未录总评的草稿不计入。</p>
+     *
+     * @param semesterId 学期ID，为空取当前学期
+     * @return 统计结果
+     */
     @Override
     public StatisticsVO getStatistics(Long semesterId) {
         StatisticsVO vo = new StatisticsVO();
