@@ -1,40 +1,81 @@
 <template>
   <div class="page-container">
-    <el-tabs v-model="activeTab" type="border-card">
+    <el-tabs v-model="activeTab" type="border-card" class="base-tabs">
       <!-- 院系 -->
       <el-tab-pane label="院系管理" name="department">
         <div class="table-toolbar">
-          <el-input v-model="deptKeyword" placeholder="搜索院系" clearable size="small" style="width: 200px" @keyup.enter="loadDepartments" />
-          <el-button type="primary" size="small" :icon="Plus" @click="openDeptForm()">新增院系</el-button>
+          <div class="toolbar-left">
+            <el-input v-model="deptKeyword" placeholder="搜索院系" clearable style="width: 200px" @keyup.enter="searchDepartments" />
+            <el-button type="primary" :icon="Plus" @click="openDeptForm()">新增院系</el-button>
+            <el-button :icon="Upload" @click="deptImportVisible = true">批量导入</el-button>
+            <ExcelExportButton
+              module="department"
+              title="院系"
+              :selected-ids="deptSelection.map((item) => item.id)"
+              :params="deptExportParams"
+            />
+            <el-button type="danger" plain :disabled="!deptSelection.length" @click="handleBatchDeleteDept">
+              批量删除
+            </el-button>
+            <span v-if="deptSelection.length" class="text-muted">已选 {{ deptSelection.length }} 项</span>
+          </div>
         </div>
-        <el-table v-loading="loading" :data="departments" stripe border>
+        <div ref="deptTableWrapRef" class="table-fill">
+          <el-table v-loading="loading" :data="deptPaged" stripe border scrollbar-always-on :height="deptTableHeight" @selection-change="handleDeptSelection">
+          <el-table-column type="selection" width="45" />
           <el-table-column prop="deptCode" label="院系编码" width="120" />
           <el-table-column prop="deptName" label="院系名称" min-width="200" />
           <el-table-column prop="deanName" label="负责人" width="120" />
           <el-table-column prop="contactPhone" label="联系电话" width="150" />
           <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
           <el-table-column prop="sort" label="排序" width="80" />
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openDeptForm(row)">编辑</el-button>
-              <el-button link type="danger" @click="handleDeleteDept(row)">删除</el-button>
+              <div class="row-actions">
+                <el-button link type="primary" @click="openDeptForm(row)">编辑</el-button>
+                <el-button link type="danger" @click="handleDeleteDept(row)">删除</el-button>
+              </div>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
+
+        <div class="pagination-wrapper">
+          <el-pagination
+            v-model:current-page="deptPage.pageNum"
+            v-model:page-size="deptPage.pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="departments.length"
+            layout="total, sizes, prev, pager, next, jumper"
+          />
+        </div>
       </el-tab-pane>
 
       <!-- 专业 -->
       <el-tab-pane label="专业管理" name="major">
         <div class="table-toolbar">
-          <div style="display: flex; gap: 10px">
-            <el-select v-model="majorDeptId" placeholder="按院系筛选" clearable size="small" style="width: 200px" @change="loadMajors">
+          <div class="toolbar-left">
+            <el-select v-model="majorDeptId" placeholder="按院系筛选" clearable style="width: 200px" @change="searchMajors">
               <el-option v-for="d in departments" :key="d.id" :label="d.deptName" :value="d.id" />
             </el-select>
-            <el-input v-model="majorKeyword" placeholder="搜索专业" clearable size="small" style="width: 200px" @keyup.enter="loadMajors" />
+            <el-input v-model="majorKeyword" placeholder="搜索专业" clearable style="width: 200px" @keyup.enter="searchMajors" />
+            <el-button type="primary" :icon="Plus" @click="openMajorForm()">新增专业</el-button>
+            <el-button :icon="Upload" @click="majorImportVisible = true">批量导入</el-button>
+            <ExcelExportButton
+              module="major"
+              title="专业"
+              :selected-ids="majorSelection.map((item) => item.id)"
+              :params="majorExportParams"
+            />
+            <el-button type="danger" plain :disabled="!majorSelection.length" @click="handleBatchDeleteMajor">
+              批量删除
+            </el-button>
+            <span v-if="majorSelection.length" class="text-muted">已选 {{ majorSelection.length }} 项</span>
           </div>
-          <el-button type="primary" size="small" :icon="Plus" @click="openMajorForm()">新增专业</el-button>
         </div>
-        <el-table v-loading="loading" :data="majors" stripe border>
+        <div ref="majorTableWrapRef" class="table-fill">
+          <el-table v-loading="loading" :data="majorPaged" stripe border scrollbar-always-on :height="majorTableHeight" @selection-change="handleMajorSelection">
+          <el-table-column type="selection" width="45" />
           <el-table-column prop="majorCode" label="专业编码" width="120" />
           <el-table-column prop="majorName" label="专业名称" min-width="180" />
           <el-table-column label="所属院系" min-width="180">
@@ -43,22 +84,50 @@
           <el-table-column prop="degreeType" label="培养层次" width="110" />
           <el-table-column prop="duration" label="学制(年)" width="100" />
           <el-table-column prop="description" label="简介" min-width="200" show-overflow-tooltip />
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openMajorForm(row)">编辑</el-button>
-              <el-button link type="danger" @click="handleDeleteMajor(row)">删除</el-button>
+              <div class="row-actions">
+                <el-button link type="primary" @click="openMajorForm(row)">编辑</el-button>
+                <el-button link type="danger" @click="handleDeleteMajor(row)">删除</el-button>
+              </div>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
+
+        <div class="pagination-wrapper">
+          <el-pagination
+            v-model:current-page="majorPage.pageNum"
+            v-model:page-size="majorPage.pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="majors.length"
+            layout="total, sizes, prev, pager, next, jumper"
+          />
+        </div>
       </el-tab-pane>
 
       <!-- 教室 -->
       <el-tab-pane label="教室管理" name="classroom">
         <div class="table-toolbar">
-          <el-input v-model="roomKeyword" placeholder="搜索教室/教学楼" clearable size="small" style="width: 220px" @keyup.enter="loadClassrooms" />
-          <el-button type="primary" size="small" :icon="Plus" @click="openRoomForm()">新增教室</el-button>
+          <div class="toolbar-left">
+            <el-input v-model="roomKeyword" placeholder="搜索教室/教学楼" clearable style="width: 220px" @keyup.enter="searchClassrooms" />
+            <el-button type="primary" :icon="Plus" @click="openRoomForm()">新增教室</el-button>
+            <el-button :icon="Upload" @click="roomImportVisible = true">批量导入</el-button>
+            <ExcelExportButton
+              module="classroom"
+              title="教室"
+              :selected-ids="roomSelection.map((item) => item.id)"
+              :params="roomExportParams"
+            />
+            <el-button type="danger" plain :disabled="!roomSelection.length" @click="handleBatchDeleteRoom">
+              批量删除
+            </el-button>
+            <span v-if="roomSelection.length" class="text-muted">已选 {{ roomSelection.length }} 项</span>
+          </div>
         </div>
-        <el-table v-loading="loading" :data="classrooms" stripe border>
+        <div ref="roomTableWrapRef" class="table-fill">
+          <el-table v-loading="loading" :data="roomPaged" stripe border scrollbar-always-on :height="roomTableHeight" @selection-change="handleRoomSelection">
+          <el-table-column type="selection" width="45" />
           <el-table-column prop="roomNo" label="教室编号" width="130" />
           <el-table-column prop="building" label="教学楼" min-width="150" />
           <el-table-column prop="capacity" label="容纳人数" width="110" />
@@ -74,13 +143,26 @@
               </el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="操作" width="140" fixed="right">
+          <el-table-column label="操作" width="150" fixed="right" align="center">
             <template #default="{ row }">
-              <el-button link type="primary" @click="openRoomForm(row)">编辑</el-button>
-              <el-button link type="danger" @click="handleDeleteRoom(row)">删除</el-button>
+              <div class="row-actions">
+                <el-button link type="primary" @click="openRoomForm(row)">编辑</el-button>
+                <el-button link type="danger" @click="handleDeleteRoom(row)">删除</el-button>
+              </div>
             </template>
           </el-table-column>
-        </el-table>
+          </el-table>
+        </div>
+
+        <div class="pagination-wrapper">
+          <el-pagination
+            v-model:current-page="roomPage.pageNum"
+            v-model:page-size="roomPage.pageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="classrooms.length"
+            layout="total, sizes, prev, pager, next, jumper"
+          />
+        </div>
       </el-tab-pane>
     </el-tabs>
 
@@ -175,18 +257,26 @@
         <el-button type="primary" :loading="submitting" @click="submitRoom">保存</el-button>
       </template>
     </el-dialog>
+
+    <ExcelImportDialog v-model="deptImportVisible" module="department" title="院系" @imported="loadDepartments" />
+    <ExcelImportDialog v-model="majorImportVisible" module="major" title="专业" @imported="loadMajors" />
+    <ExcelImportDialog v-model="roomImportVisible" module="classroom" title="教室" @imported="loadClassrooms" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, Upload } from '@element-plus/icons-vue'
 import {
   listDepartments, saveDepartment, deleteDepartment,
   listMajors, saveMajor, deleteMajor,
-  listClassrooms, saveClassroom, deleteClassroom
+  listClassrooms, saveClassroom, deleteClassroom,
+  batchDeleteDepartments, batchDeleteMajors, batchDeleteClassrooms
 } from '@/api/admin'
+import { confirmBatch, notifyBatchResult } from '@/utils/batch'
+import ExcelImportDialog from '@/components/ExcelImportDialog.vue'
+import ExcelExportButton from '@/components/ExcelExportButton.vue'
 import { roomTypeText, roomTypeTag, ROOM_TYPE_OPTIONS } from '@/utils/dict'
 
 defineOptions({ name: 'AdminBaseInfo' })
@@ -199,10 +289,64 @@ const departments = ref([])
 const majors = ref([])
 const classrooms = ref([])
 
+const deptImportVisible = ref(false)
+const majorImportVisible = ref(false)
+const roomImportVisible = ref(false)
+
+const deptSelection = ref([])
+const majorSelection = ref([])
+const roomSelection = ref([])
+
 const deptKeyword = ref('')
 const majorKeyword = ref('')
 const majorDeptId = ref(null)
 const roomKeyword = ref('')
+
+/** 三个页签各自的导出筛选条件，与页面上的搜索框保持同源 */
+const deptExportParams = computed(() => ({ keyword: deptKeyword.value }))
+const majorExportParams = computed(() => ({ keyword: majorKeyword.value, deptId: majorDeptId.value }))
+const roomExportParams = computed(() => ({ keyword: roomKeyword.value }))
+
+// 三个页签各自前端分页：接口返回全量列表，这里按页切片展示
+const deptPage = reactive({ pageNum: 1, pageSize: 10 })
+const majorPage = reactive({ pageNum: 1, pageSize: 10 })
+const roomPage = reactive({ pageNum: 1, pageSize: 10 })
+
+function pageSlice(list, page) {
+  const start = (page.pageNum - 1) * page.pageSize
+  return list.slice(start, start + page.pageSize)
+}
+
+/** 删除后当前页可能越界，回退到最后一页 */
+function clampPage(page, total) {
+  const maxPage = Math.max(1, Math.ceil(total / page.pageSize))
+  if (page.pageNum > maxPage) page.pageNum = maxPage
+}
+
+const deptPaged = computed(() => pageSlice(departments.value, deptPage))
+const majorPaged = computed(() => pageSlice(majors.value, majorPage))
+const roomPaged = computed(() => pageSlice(classrooms.value, roomPage))
+
+// 三个页签的表格按面板剩余高度撑满，分页条贴底，页面不出现纵向滚动条
+const deptTableWrapRef = ref()
+const majorTableWrapRef = ref()
+const roomTableWrapRef = ref()
+const deptTableHeight = ref(300)
+const majorTableHeight = ref(300)
+const roomTableHeight = ref(300)
+
+function measureTabTable(wrapRef, heightRef) {
+  const el = wrapRef.value
+  // 未激活的页签是 display:none，高度为 0，跳过
+  if (!el || !el.clientHeight) return
+  heightRef.value = Math.max(120, el.clientHeight)
+}
+
+function measureTabTables() {
+  measureTabTable(deptTableWrapRef, deptTableHeight)
+  measureTabTable(majorTableWrapRef, majorTableHeight)
+  measureTabTable(roomTableWrapRef, roomTableHeight)
+}
 
 const deptFormVisible = ref(false)
 const deptFormRef = ref()
@@ -232,6 +376,18 @@ const roomRules = {
 onMounted(async () => {
   await loadDepartments()
   await Promise.all([loadMajors(), loadClassrooms()])
+  await nextTick()
+  measureTabTables()
+  window.addEventListener('resize', measureTabTables)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', measureTabTables)
+})
+
+watch(activeTab, async () => {
+  await nextTick()
+  measureTabTables()
 })
 
 async function loadDepartments() {
@@ -239,6 +395,7 @@ async function loadDepartments() {
   try {
     const { data } = await listDepartments({ keyword: deptKeyword.value })
     departments.value = data || []
+    clampPage(deptPage, departments.value.length)
   } finally {
     loading.value = false
   }
@@ -249,6 +406,7 @@ async function loadMajors() {
   try {
     const { data } = await listMajors({ deptId: majorDeptId.value, keyword: majorKeyword.value })
     majors.value = data || []
+    clampPage(majorPage, majors.value.length)
   } finally {
     loading.value = false
   }
@@ -259,9 +417,26 @@ async function loadClassrooms() {
   try {
     const { data } = await listClassrooms({ keyword: roomKeyword.value })
     classrooms.value = data || []
+    clampPage(roomPage, classrooms.value.length)
   } finally {
     loading.value = false
   }
+}
+
+// 搜索条件变化时回到第一页，避免停留在越界页码
+function searchDepartments() {
+  deptPage.pageNum = 1
+  loadDepartments()
+}
+
+function searchMajors() {
+  majorPage.pageNum = 1
+  loadMajors()
+}
+
+function searchClassrooms() {
+  roomPage.pageNum = 1
+  loadClassrooms()
 }
 
 function deptName(deptId) {
@@ -362,4 +537,118 @@ function handleDeleteRoom(row) {
     })
     .catch(() => {})
 }
+
+// ---------------------------- 批量删除 ----------------------------
+
+function handleDeptSelection(rows) {
+  deptSelection.value = rows || []
+}
+
+function handleMajorSelection(rows) {
+  majorSelection.value = rows || []
+}
+
+function handleRoomSelection(rows) {
+  roomSelection.value = rows || []
+}
+
+async function handleBatchDeleteDept() {
+  const ids = deptSelection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定删除选中的 ${ids.length} 个院系吗？院系下还有专业/学生/教师的会被跳过并返回原因。`,
+      '批量删除确认'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteDepartments(ids)
+  notifyBatchResult(data, message)
+  await loadDepartments()
+  await loadMajors()
+}
+
+async function handleBatchDeleteMajor() {
+  const ids = majorSelection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定删除选中的 ${ids.length} 个专业吗？专业下还有学生的会被跳过并返回原因。`,
+      '批量删除确认'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteMajors(ids)
+  notifyBatchResult(data, message)
+  await loadMajors()
+}
+
+async function handleBatchDeleteRoom() {
+  const ids = roomSelection.value.map((row) => row.id)
+  try {
+    await confirmBatch(`确定删除选中的 ${ids.length} 间教室吗？`, '批量删除确认')
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteClassrooms(ids)
+  notifyBatchResult(data, message)
+  await loadClassrooms()
+}
 </script>
+
+<style lang="scss" scoped>
+/* 页签占满视口，激活面板内部纵向排列：工具栏固定 + 表格撑满 + 分页贴底 */
+.base-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  :deep(.el-tabs__header) {
+    flex-shrink: 0;
+  }
+
+  :deep(.el-tabs__content) {
+    flex: 1;
+    min-height: 0;
+  }
+
+  :deep(.el-tab-pane) {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+.table-fill {
+  flex: 1;
+  min-height: 0;
+}
+
+/* 操作列：按钮单行并排、垂直居中，窄窗口下也不折行 */
+.row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  white-space: nowrap;
+
+  :deep(.el-button) {
+    margin-left: 0;
+    flex: 0 0 auto;
+  }
+}
+
+/* 工具栏：输入框/下拉/按钮按内容宽度排列，不互相挤压，"已选 N 项"不换行 */
+.table-toolbar {
+  :deep(.el-input),
+  :deep(.el-select),
+  :deep(.el-button) {
+    flex: 0 0 auto;
+  }
+
+  .text-muted {
+    white-space: nowrap;
+  }
+}
+</style>

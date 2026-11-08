@@ -58,13 +58,47 @@ public class Semester extends BaseEntity {
     @Schema(description = "状态：0-未开始 1-选课中 2-进行中 3-已结束")
     private Integer status;
 
+    @Schema(description = "选课模式：本分支固定 LOTTERY-志愿抽签（保留字段以兼容旧库）")
+    private String selectionMode;
+
+    @Schema(description = "抽签阶段：IDLE/R1_COLLECTING/.../R2_PUBLISHED/CLOSED")
+    private String lotteryPhase;
+
+    @Schema(description = "志愿填报开始时间")
+    private LocalDateTime wishStartTime;
+
+    @Schema(description = "志愿填报截止时间")
+    private LocalDateTime wishEndTime;
+
+    @Schema(description = "抽签结果公布时间")
+    private LocalDateTime publishTime;
+
+    @Schema(description = "第一轮退选截止时刻（须早于第二轮填报开始）")
+    private LocalDateTime r1DropDeadline;
+
+    @Schema(description = "是否强制接受调剂：1-是（按钮只读）0-否")
+    private Integer forceAdjust;
+
+    @Schema(description = "抽签执行方式：AUTO-截止后自动出结果 MANUAL-管理员手动执行")
+    private String drawMode;
+
     /**
-     * 当前时间是否处于选课窗口内。
+     * 当前学期是否启用「志愿 + 抽签」。
+     *
+     * <p>恒为 {@code true}：名额由抽签产生，{@code selection_mode} 字段
+     * 仅作为数据列保留，不参与判断。</p>
      */
-    public boolean inSelectionPeriod() {
-        LocalDateTime now = LocalDateTime.now();
-        return selectStartTime != null && selectEndTime != null
-                && !now.isBefore(selectStartTime) && !now.isAfter(selectEndTime);
+    public boolean isLotteryMode() {
+        return true;
+    }
+
+    /**
+     * 是否到点自动出结果。
+     *
+     * <p>空值按 {@code AUTO} 处理：新学期限默认自动，减少管理员手工操作。</p>
+     */
+    public boolean isAutoDraw() {
+        return drawMode == null || !"MANUAL".equalsIgnoreCase(drawMode);
     }
 
     /**

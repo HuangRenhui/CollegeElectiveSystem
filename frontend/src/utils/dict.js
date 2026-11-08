@@ -74,7 +74,9 @@ export function selectionStatusTag(value) {
 // ---------------------------- 选课方式 ----------------------------
 export const SELECT_TYPE_MAP = {
   1: { text: '正常选课', type: 'info' },
-  2: { text: '管理员代选', type: 'warning' }
+  2: { text: '管理员代选', type: 'warning' },
+  3: { text: '抽签中签', type: 'success' },
+  4: { text: '调剂中签', type: 'primary' }
 }
 
 export const SELECT_TYPE_OPTIONS = Object.entries(SELECT_TYPE_MAP).map(([value, item]) => ({
