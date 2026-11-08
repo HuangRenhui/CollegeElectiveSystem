@@ -130,6 +130,17 @@ public interface CourseReviewService extends IService<CourseReview> {
     PageResult<CourseReviewVO> pageReviews(CourseReviewQueryDTO query);
 
     /**
+     * 校验管理员操作原因（批量入口提前调用）。
+     *
+     * <p>批量接口原先把原因校验留在逐条操作内部，导致原因为空或过短时
+     * 不是整体拒绝，而是「每条都失败」——既重复执行了 N 次校验，
+     * 也让接口返回「批量完成」的误导性提示。批量入口应先整体校验一次。</p>
+     *
+     * @param reason 操作原因（≥ 2 字）
+     */
+    void validateOperationReason(String reason);
+
+    /**
      * 变更评价状态（公开 / 隐藏）。
      *
      * @param id     评价ID
@@ -137,6 +148,18 @@ public interface CourseReviewService extends IService<CourseReview> {
      * @param reason 操作原因（≥ 2 字）
      */
     void updateReviewStatus(Long id, Integer status, String reason);
+
+    /**
+     * 一键公开评价（管理员）。
+     *
+     * <p>将指定范围内所有「未公开」的评价（已提交 1、已隐藏 3）批量置为已公开 2，
+     * 已公开的评价不重复处理。用于学期末统一公开评教结果。</p>
+     *
+     * @param semesterId 学期ID（可选，为空则覆盖全部学期）
+     * @param reason     操作原因（≥ 2 字）
+     * @return 实际被公开的评价条数
+     */
+    int publishAllReviews(Long semesterId, String reason);
 
     /**
      * 删除评价（管理员，物理删除，便于学生重新提交）。

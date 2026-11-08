@@ -5,20 +5,22 @@
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
       <el-button type="primary" @click="loadAll">刷新</el-button>
+      <!-- 评价说明收进悬浮提示：默认不占版面，鼠标移到图标上再展开 -->
+      <el-tooltip placement="bottom-start" :show-after="200">
+        <template #content>
+          <div style="max-width: 340px; line-height: 1.6;">
+            仅可评价本人已修完的课程；每位学生每门课程仅一份评价，公开前可随时修改。
+            评价对学生之间匿名，请客观真实填写。
+          </div>
+        </template>
+        <el-icon class="reviews-tip" aria-label="评价说明"><InfoFilled /></el-icon>
+      </el-tooltip>
       <div class="search-bar__spacer"></div>
       <el-tag type="warning" effect="plain">待评价 {{ pendingList.length }} 门</el-tag>
       <el-tag type="success" effect="plain">已评价 {{ myReviews.length }} 门</el-tag>
     </div>
 
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      title="评价说明"
-      description="仅可评价本人已修完的课程；每位学生每门课程仅一份评价，公开前可随时修改。评价对学生之间匿名，请客观真实填写。"
-    />
-
-    <el-tabs v-model="activeTab" class="mt-16">
+    <el-tabs v-model="activeTab">
       <!-- 待评价 -->
       <el-tab-pane :label="`待评价课程（${pendingList.length}）`" name="pending">
         <el-row v-loading="loading" :gutter="16">
@@ -55,7 +57,7 @@
       <!-- 我的评价 -->
       <el-tab-pane :label="`我的评价（${myReviews.length}）`" name="mine">
         <el-card shadow="never" v-loading="loading">
-          <el-table :data="myReviews" stripe empty-text="暂无评价记录">
+          <el-table :data="myReviews" stripe border scrollbar-always-on empty-text="暂无评价记录">
             <el-table-column prop="courseCode" label="课程编号" width="120" />
             <el-table-column prop="courseName" label="课程名称" min-width="170" show-overflow-tooltip />
             <el-table-column prop="teacherName" label="授课教师" width="110" />
@@ -151,6 +153,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { InfoFilled } from '@element-plus/icons-vue'
 import { listPendingReviews, listMyReviews, submitReview, deleteMyReview } from '@/api/student'
 import { listSemesterOptions } from '@/api/common'
 import {
@@ -317,6 +320,16 @@ async function handleDelete(row) {
   flex: 1;
 }
 
+.reviews-tip {
+  color: var(--el-text-color-secondary);
+  font-size: 16px;
+  cursor: help;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
 .review-card {
   &__header {
     display: flex;
@@ -358,10 +371,6 @@ async function handleDelete(row) {
   margin-left: 10px;
   font-size: 12px;
   color: #909399;
-}
-
-.mt-16 {
-  margin-top: 16px;
 }
 
 .mb-16 {

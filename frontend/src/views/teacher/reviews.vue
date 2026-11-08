@@ -5,19 +5,20 @@
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
       <el-button type="primary" @click="loadSummary">查询</el-button>
+      <!-- 说明文案改为图标提示：悬停才展开，不再单独占用一行横幅 -->
+      <el-tooltip
+        effect="dark"
+        placement="top"
+        popper-class="reviews-hint-popper"
+        content="此处仅展示学生已公开的评价（匿名）。评价结果用于教学改进，不参与任何考核排序。"
+      >
+        <el-icon class="search-bar__hint"><InfoFilled /></el-icon>
+      </el-tooltip>
       <div class="search-bar__spacer"></div>
       <el-tag type="info" effect="plain">共 {{ summaryList.length }} 门课程</el-tag>
     </div>
 
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      title="查看说明"
-      description="此处仅展示学生已公开的评价（匿名）。评价结果用于教学改进，不参与任何考核排序。"
-    />
-
-    <el-row v-loading="loading" :gutter="16" class="mt-16">
+    <el-row v-loading="loading" :gutter="16">
       <el-col
         v-for="item in summaryList"
         :key="item.courseId"
@@ -57,8 +58,16 @@
 
     <el-empty v-if="!loading && !summaryList.length" description="本学期暂无可查看的评价数据" />
 
-    <!-- 评价明细 -->
-    <el-dialog v-model="detailVisible" :title="`${current.courseName || ''} · 评价明细`" width="720px">
+    <!--
+      评价明细：append-to-body 让弹窗脱离 .layout__content 这个滚动容器，
+      否则明细滚到底时会触发外层页面滚动，弹窗标题被顶出视口。
+    -->
+    <el-dialog
+      v-model="detailVisible"
+      :title="`${current.courseName || ''} · 评价明细`"
+      width="720px"
+      append-to-body
+    >
       <el-descriptions :column="3" border size="small" class="mb-16">
         <el-descriptions-item label="平均分">
           <el-tag :type="scoreTagType(current.averageScore)" effect="dark">{{ current.averageScore || 0 }}</el-tag>
@@ -67,9 +76,21 @@
         <el-descriptions-item label="参评率">{{ participateRate }}%</el-descriptions-item>
       </el-descriptions>
 
-      <el-empty v-if="!detailList.length" description="暂无学生公开评价" :image-size="80" />
+      <!-- 评分筛选：一个班 40+ 条评价时，按星级快速定位 -->
+      <div class="review-filter">
+        <el-radio-group v-model="scoreFilter" size="small">
+          <el-radio-button value="ALL">全部</el-radio-button>
+          <el-radio-button value="5">5 星</el-radio-button>
+          <el-radio-button value="4">4 星</el-radio-button>
+          <el-radio-button value="3">3 星</el-radio-button>
+          <el-radio-button value="2">2 星及以下</el-radio-button>
+        </el-radio-group>
+        <span class="text-muted">筛选后 {{ filteredDetails.length }} 条</span>
+      </div>
+
+      <el-empty v-if="!filteredDetails.length" description="没有符合筛选条件的评价" :image-size="80" />
       <div v-else class="review-list">
-        <div v-for="review in detailList" :key="review.id" class="review-list__item">
+        <div v-for="review in pagedDetails" :key="review.id" class="review-list__item">
           <div class="review-list__head">
             <span class="review-list__user">{{ review.anonymous === 1 ? '匿名同学' : maskName(review.studentName) }}</span>
             <el-rate :model-value="averageScore(review)" disabled allow-half size="small" />
@@ -77,6 +98,18 @@
           </div>
           <div class="review-list__content">{{ review.content || '（未填写文字评价）' }}</div>
         </div>
+      </div>
+
+      <!-- 分页取代无限下拉：每页固定 5 条，弹窗高度稳定 -->
+      <div v-if="filteredDetails.length" class="review-pager">
+        <el-pagination
+          v-model:current-page="detailPage"
+          :page-size="detailPageSize"
+          :total="filteredDetails.length"
+          layout="total, prev, pager, next"
+          size="small"
+          background
+        />
       </div>
 
       <template #footer>
@@ -87,8 +120,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { listMyReviewSummary, getCourseReviews } from '@/api/teacher'
 import { listSemesterOptions } from '@/api/common'
 import { REVIEW_DIMENSIONS, averageScore, scoreTagType, maskName } from '@/utils/dict'
@@ -103,6 +135,43 @@ const query = reactive({ semesterId: null })
 const detailVisible = ref(false)
 const current = ref({})
 const detailList = ref([])
+
+// 明细分页与评分筛选：评价条数可能几十条，一次性平铺会让弹窗拉得很长
+const detailPage = ref(1)
+const detailPageSize = 5
+const scoreFilter = ref('ALL')
+
+/** 评价星级：四维平均后四舍五入，与筛选区间口径保持一致 */
+function reviewStar(review) {
+  return Math.round(averageScore(review))
+}
+
+const filteredDetails = computed(() => {
+  const list = detailList.value
+  if (scoreFilter.value === 'ALL') return list
+  const target = Number(scoreFilter.value)
+  return list.filter((review) => {
+    const star = reviewStar(review)
+    // 「2 星及以下」取开区间，避免低分评价在任何筛选项下都看不到
+    return target === 2 ? star <= 2 : star === target
+  })
+})
+
+const pagedDetails = computed(() => {
+  const start = (detailPage.value - 1) * detailPageSize
+  return filteredDetails.value.slice(start, start + detailPageSize)
+})
+
+watch(scoreFilter, () => {
+  detailPage.value = 1
+})
+
+watch(detailVisible, (visible) => {
+  if (visible) {
+    detailPage.value = 1
+    scoreFilter.value = 'ALL'
+  }
+})
 
 const participateRate = computed(() => {
   const total = Number(current.value.studentCount || 0)
@@ -147,8 +216,8 @@ async function openDetail(item) {
       current.value = { ...item, ...data.summary }
     }
   } catch {
+    // 错误提示由 axios 拦截器统一给出，此处只做列表兜底，避免同一错误弹两次
     detailList.value = []
-    ElMessage.error('评价明细加载失败')
   }
 }
 </script>
@@ -156,6 +225,19 @@ async function openDetail(item) {
 <style lang="scss" scoped>
 .search-bar__spacer {
   flex: 1;
+}
+
+/* 说明图标：弱化色 + 问号光标，悬停查看完整文案 */
+.search-bar__hint {
+  color: #909399;
+  font-size: 16px;
+  cursor: help;
+}
+
+/* 提示气泡挂在 body 下，scoped 选不中，用 :global 限制宽度让长文案换行 */
+:global(.reviews-hint-popper) {
+  max-width: 320px;
+  line-height: 1.6;
 }
 
 .summary-card {
@@ -215,9 +297,22 @@ async function openDetail(item) {
   }
 }
 
+/* 评分筛选条 */
+.review-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
 .review-list {
-  max-height: 420px;
+  /* 固定高度：翻页或切换筛选时弹窗高度不跳动 */
+  min-height: 300px;
+  max-height: 46vh;
   overflow-y: auto;
+  /* 滚到底后不再把滚动传给外层页面（滚动链），避免整页跟着滚 */
+  overscroll-behavior: contain;
 
   &__item {
     padding: 12px 4px;
@@ -253,8 +348,11 @@ async function openDetail(item) {
   }
 }
 
-.mt-16 {
-  margin-top: 16px;
+/* 明细分页器：贴右，与列表留出间距 */
+.review-pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
 }
 
 .mb-16 {

@@ -81,18 +81,53 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
 
     // ============================ 学生端 ============================
 
+    /**
+     * 查询当前学生「待评价」的课程列表。
+     *
+     * <p>「待评价」的口径是：存在 {@code course_selection.status=2}（已修完）的选课记录，
+     * 但还没有对应的评价记录。<b>未修完的课程不出现</b>——
+     * 中途退课的学生不该评价这门课。</p>
+     *
+     * <p>学生身份取自令牌，不接受前端传 {@code studentId}。</p>
+     *
+     * @param semesterId 学期ID，为空表示不限学期
+     * @return 待评价课程列表
+     */
     @Override
     public List<PendingReviewVO> listPendingReviews(Long semesterId) {
         Long studentId = SecurityUtils.requireStudentId();
         return baseMapper.selectPendingReviews(studentId, semesterId);
     }
 
+    /**
+     * 查询当前学生的评价提交趋势（按月统计）。
+     *
+     * <p>用于学生端「我提交了多少条评价」的图表；数据量按学生维度聚合，
+     * 不会随全校评价总量增长。</p>
+     *
+     * @return 趋势数据，按时间升序
+     */
     @Override
     public List<ReviewTrendVO> getMyReviewTrend() {
         Long studentId = SecurityUtils.requireStudentId();
         return baseMapper.selectStudentReviewTrend(studentId);
     }
 
+    /**
+     * 评价开放提醒：给「已修完但尚未评价」的学生定向推送。
+     *
+     * <p>只发给待评价学生，而不是全量群发：已完成评价的同学收到提醒属于打扰，
+     * 也会显著放大推送成本。</p>
+     *
+     * <p>学期ID 为空时回退到当前学期；连当前学期都没设置则直接返回 0，
+     * 不做任何推送——这种情况下推送出去的内容无法说明是哪个学期。</p>
+     *
+     * <p>推送失败不中断循环：单个学生订阅失效（未授权模板消息）是常态，
+     * 若因此抛异常，后面的学生就都收不到了。返回值只统计成功数。</p>
+     *
+     * @param semesterId 目标学期，为空则取当前学期
+     * @return 推送成功的学生数
+     */
     @Override
     public int notifyReviewOpen(Long semesterId) {
         // 学期ID 为空则取当前学期，避免调用方必须显式传参
@@ -137,6 +172,23 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return success;
     }
 
+    /**
+     * 提交课程评价（新增或修改，由 {@code dto.id} 是否为空区分）。
+     *
+     * <p>三道前置校验，顺序不可调换：</p>
+     * <ol>
+     *   <li><b>课程存在</b>——后续要给课程/教师/学期字段赋值，课程不存在则无从谈起；</li>
+     *   <li><b>评价窗口开放</b>——未配置时间时 {@code inReviewPeriod()} 返回 true，
+     *       保持与改造前一致（不配置即不限制）；</li>
+     *   <li><b>参评资格</b>——必须存在该课程的「已修完」选课记录。</li>
+     * </ol>
+     *
+     * <p>先校验窗口再校验资格：窗口关闭是全局状态，若放在后面，
+     * 无资格的学生会先收到「无参评资格」，掩盖了真正的原因。</p>
+     *
+     * @param dto 评价内容，{@code id} 为空表示新增
+     * @return 评价记录ID
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public Long submitReview(CourseReviewDTO dto) {
@@ -218,6 +270,15 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return exist.getId();
     }
 
+    /**
+     * 查询「我」提交过的评价。
+     *
+     * <p>与众不同的是这里<b>不做匿名脱敏</b>（{@code keepOwn=true}）：
+     * 本人需要确认自己填了什么、打了几分，脱敏反而妨碍核对。</p>
+     *
+     * @param semesterId 学期ID，为空表示全部学期
+     * @return 本人评价列表
+     */
     @Override
     public List<CourseReviewVO> listMyReviews(Long semesterId) {
         Long studentId = SecurityUtils.requireStudentId();
@@ -226,6 +287,15 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return reviews.stream().map(review -> toVO(review, true)).toList();
     }
 
+    /**
+     * 查询「我」对某门课的评价。
+     *
+     * <p>未评价时返回 {@code null} 而不是抛异常：前端用「有无数据」决定
+     * 展示「去评价」还是「查看/修改」，返回 404 会让前端必须区分错误类型。</p>
+     *
+     * @param courseId 课程ID
+     * @return 本人评价，未提交时返回 {@code null}
+     */
     @Override
     public CourseReviewVO getMyReview(Long courseId) {
         Long studentId = SecurityUtils.requireStudentId();
@@ -236,6 +306,19 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return review == null ? null : toVO(review, true);
     }
 
+    /**
+     * 学生撤回自己提交的评价。
+     *
+     * <p>限制：只能撤回自己的、且未被管理员隐藏的评价。
+     * 已隐藏的评价不允许再改动，否则学生可以「撤回—重填」来绕过管理员的处理结果。</p>
+     *
+     * <p><b>这里是物理删除</b>：{@code CourseReview} 未继承 {@code BaseEntity}
+     * （没有 {@code deleted} 字段），因此 {@code removeById} 执行真实 DELETE，
+     * {@code selection_id} 唯一索引随之释放，学生才能重新提交该课程的评价。
+     * 若改成逻辑删除，唯一索引仍被占用，重新提交会撞唯一键。</p>
+     *
+     * @param id 评价ID
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteMyReview(Long id) {
@@ -257,6 +340,14 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
 
     // ============================ 课程维度查询 ============================
 
+    /**
+     * 查询课程的评教汇总（平均分、参评率、各维度均分）。
+     *
+     * <p>统计口径见类注释：均分只统计非隐藏评价；参评率分母为该课程「已修完」人数。</p>
+     *
+     * @param courseId 课程ID
+     * @return 汇总数据
+     */
     @Override
     public CourseReviewSummaryVO getCourseReviewSummary(Long courseId) {
         Course course = courseMapper.selectCourseDetail(courseId);
@@ -264,6 +355,20 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return baseMapper.selectCourseReviewSummary(courseId);
     }
 
+    /**
+     * 分页查询某课程的公开评价（学生/教师可见）。
+     *
+     * <p>只返回 {@code status=PUBLISHED} 的评价：已提交但未被管理员公开的评价
+     * 对外不可见，避免未审核内容直接展示。</p>
+     *
+     * <p>排序为「评分高的在前 → 提交时间新的在前」，让有价值的长评更容易被看到。
+     * 此处一律匿名（{@code keepOwn=false}），即使是学生本人查看列表也不例外，
+     * 与他人看到的完全一致。</p>
+     *
+     * @param courseId 课程ID
+     * @param pageNum  页码
+     * @param pageSize 每页条数，上限由分页插件收敛
+     */
     @Override
     public PageResult<CourseReviewVO> listCourseReviews(Long courseId, Long pageNum, Long pageSize) {
         Course course = courseMapper.selectCourseDetail(courseId);
@@ -281,12 +386,33 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
 
     // ============================ 教师端（只读） ============================
 
+    /**
+     * 查询「我教的」课程的评教汇总（教师端）。
+     *
+     * <p>只返回当前教师本人授课课程的汇总，教师身份取自令牌，
+     * 不存在「传别人 teacherId 看别人评教」的入口。</p>
+     *
+     * @param semesterId 学期ID，为空表示全部学期
+     * @return 按课程聚合的汇总列表
+     */
     @Override
     public List<CourseReviewSummaryVO> listMyReviewSummary(Long semesterId) {
         Long teacherId = SecurityUtils.requireTeacherId();
         return baseMapper.selectTeacherReviewSummary(teacherId, semesterId);
     }
 
+    /**
+     * 查询某课程的评教明细（教师端）。
+     *
+     * <p>先 {@code checkCourseOwner} 校验归属：教师只能看自己授的课，
+     * 否则任何人都能拿 courseId 遍历全校评教。</p>
+     *
+     * <p>只返回<b>已公开</b>评价且一律匿名：教师能看到具体内容，
+     * 但不该知道是谁写的——这是评教制度成立的前提。</p>
+     *
+     * @param courseId 课程ID
+     * @return 汇总 + 评价明细
+     */
     @Override
     public CourseReviewDetailVO getCourseReviews(Long courseId) {
         Course course = courseMapper.selectCourseDetail(courseId);
@@ -303,6 +429,18 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
 
     // ============================ 管理员端 ============================
 
+    /**
+     * 分页查询评价（管理端）。
+     *
+     * <p>与管理端其它列表不同，这里 {@code keepIdentity=true}：管理员需要看到
+     * 真实学生信息以处理投诉与审计，但 {@code anonymous} 标记仍保留，
+     * 前端据此决定是否展示「匿名」标签。</p>
+     *
+     * <p>这意味着<b>该接口的返回体包含学生身份</b>，必须由
+     * {@code @PreAuthorize} 限定为管理员，不可开放给其它角色。</p>
+     *
+     * @param query 查询条件（课程、教师、学期、状态、关键字、分页）
+     */
     @Override
     public PageResult<CourseReviewVO> pageReviews(CourseReviewQueryDTO query) {
         IPage<CourseReview> page = baseMapper.selectReviewPage(
@@ -311,6 +449,32 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return PageResult.of(page, review -> toVO(review, false, true));
     }
 
+    /**
+     * 校验操作原因是否合法（供 Controller 预校验使用）。
+     *
+     * <p>暴露为接口方法是为了让前端能在提交前拿到具体错误提示，
+     * 而不是提交后才失败；真正的校验仍会在具体操作里再执行一次。</p>
+     *
+     * @param reason 操作原因
+     */
+    @Override
+    public void validateOperationReason(String reason) {
+        validateReason(reason);
+    }
+
+    /**
+     * 变更单条评价的公开状态（公开 / 隐藏）。
+     *
+     * <p>只接受「已公开」与「已隐藏」两种目标状态：评价的初始状态是「已提交」，
+     * 由系统写入，不允许管理员手工回退到它，否则会被误判为「未审核」。</p>
+     *
+     * <p>隐藏操作必须带原因，用于审计追责——隐藏评价属于对学生的负面处置，
+     * 没有原因的处置无法解释。</p>
+     *
+     * @param id     评价ID
+     * @param status 目标状态（PUBLISHED / HIDDEN）
+     * @param reason 操作原因
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void updateReviewStatus(Long id, Integer status, String reason) {
@@ -329,6 +493,44 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         log.info("管理员变更评价状态: reviewId={}, status={}, reason={}", id, status, reason);
     }
 
+    /**
+     * 一键公开某学期全部未公开的评价。
+     *
+     * <p>用一条 {@code UPDATE ... WHERE status <> PUBLISHED} 完成，
+     * 不逐条循环更新：评价量大时逐条会产生上千次往返并长时间持有大量行锁。</p>
+     *
+     * <p>条件里排除已公开的记录，一是让返回值「公开了 N 条」的口径准确
+     * （而不是把已公开的也计入影响行数），二是避免无谓地改写这些行。</p>
+     *
+     * @param semesterId 学期ID，为空表示全部学期
+     * @param reason     操作原因，必填
+     * @return 本次实际公开的条数
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int publishAllReviews(Long semesterId, String reason) {
+        validateReason(reason);
+
+        // 只处理未公开的评价：已提交(1) 与 已隐藏(3) 一并公开；
+        // 已公开(2) 不重复处理，避免影响行数虚高、也让「公开 X 条」的口径准确
+        int updated = baseMapper.update(null, Wrappers.<CourseReview>lambdaUpdate()
+                .ne(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED)
+                .eq(semesterId != null, CourseReview::getSemesterId, semesterId)
+                .set(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED));
+
+        log.info("管理员一键公开评价: semesterId={}, count={}, reason={}", semesterId, updated, reason);
+        return updated;
+    }
+
+    /**
+     * 管理员删除评价。
+     *
+     * <p>与学生撤回同为<b>物理删除</b>，理由相同：释放 {@code selection_id} 唯一索引，
+     * 让学生可以重新提交。这也意味着删除不可恢复，因此强制要求填写原因并入日志。</p>
+     *
+     * @param id     评价ID
+     * @param reason 删除原因，必填
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteReview(Long id, String reason) {
@@ -342,6 +544,18 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
                 id, review.getCourseId(), reason);
     }
 
+    /**
+     * 查询评教总体统计（管理端）。
+     *
+     * <p>{@code selectStatistics} 在无数据时返回 {@code null}（聚合查询无匹配行时
+     * 部分数据库返回空结果），此处显式兜底为全 0，避免前端拿到 null 后崩在渲染层。</p>
+     *
+     * <p>参评率单独计算而不在 SQL 内联：分母是「已修完人数」，
+     * 与分子「评价数」来自不同表，拆开算便于分别排查。</p>
+     *
+     * @param semesterId 学期ID，为空表示全部学期
+     * @return 统计数据，参评率为百分比整数
+     */
     @Override
     public ReviewStatisticsVO getReviewStatistics(Long semesterId) {
         ReviewStatisticsVO vo = baseMapper.selectStatistics(semesterId);
@@ -462,6 +676,12 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
     /**
      * 校验管理员操作原因。
      */
+    /**
+     * 校验管理员操作原因。
+     *
+     * <p>要求最小长度而非仅要求非空：一个字的「无」没有审计价值，
+     * 处置类操作（隐藏/删除）需要能解释「为什么」。</p>
+     */
     private void validateReason(String reason) {
         BusinessException.throwIf(StrUtil.isBlank(reason)
                         || StrUtil.trim(reason).length() < Constants.REVIEW_REASON_MIN_LENGTH,
@@ -480,7 +700,22 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
     }
 
     /**
-     * 实体转展示对象。
+     * 实体转展示对象（脱敏总入口）。
+     *
+     * <p><b>所有对外返回都必须经过这里</b>，不允许实体直出。原因：</p>
+     * <ul>
+     *   <li>匿名评价若直出，{@code studentName}/{@code stuNo} 会泄露身份，评教即刻失去可信度；</li>
+     *   <li>三个参数控制三种可见性，散落在各处的 if 判断迟早会漏一处；</li>
+     *   <li>集中处理后，新增接口只要走本方法就默认是安全的。</li>
+     * </ul>
+     *
+     * <p>可见性矩阵：</p>
+     * <table border="1">
+     *   <tr><th>场景</th><th>keepOwn</th><th>keepIdentity</th><th>姓名</th><th>学号</th></tr>
+     *   <tr><td>学生看自己的</td><td>true</td><td>false</td><td>真实</td><td>不下发</td></tr>
+     *   <tr><td>公开列表 / 教师端</td><td>false</td><td>false</td><td>匿名则「匿名同学」</td><td>不下发</td></tr>
+     *   <tr><td>管理员审计</td><td>false</td><td>true</td><td>真实</td><td>下发</td></tr>
+     * </table>
      *
      * @param review       评价实体
      * @param keepOwn      是否保留本人身份（学生查看自己的评价时为 true）
