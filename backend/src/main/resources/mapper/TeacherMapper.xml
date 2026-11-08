@@ -33,6 +33,33 @@
         ORDER BY t.teacher_no ASC
     </select>
 
+    <!--
+      导出专用：必须联表取 sys_user 的姓名/性别/手机/邮箱。
+      直接 selectBatchIds 只会映射 teacher 表字段，导出文件里这几列必然是空的。
+    -->
+    <select id="selectForExport" resultType="com.college.elective.entity.Teacher">
+        <include refid="teacherSelect"/>
+        WHERE t.deleted = 0
+        <if test="ids != null and ids.size() > 0">
+            AND t.id IN
+            <foreach collection="ids" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (t.teacher_no LIKE CONCAT('%', #{keyword}, '%')
+            OR su.real_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="deptId != null">
+            AND t.dept_id = #{deptId}
+        </if>
+        <if test="title != null and title != ''">
+            AND t.title = #{title}
+        </if>
+        ORDER BY t.teacher_no ASC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectTeacherDetail" resultType="com.college.elective.entity.Teacher">
         <include refid="teacherSelect"/>
         WHERE t.deleted = 0 AND t.id = #{id}

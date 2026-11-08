@@ -19,7 +19,17 @@
         </div>
       </template>
 
-      <el-table v-loading="loading" :data="list" stripe empty-text="暂无学生选课">
+      <!-- height="100%" + flex 撑满卡片剩余高度：页面不滚动，表头固定、数据区内部滚动 -->
+      <el-table
+        v-loading="loading"
+        :data="list"
+        class="students-table"
+        stripe
+        border
+        scrollbar-always-on
+        height="100%"
+        empty-text="暂无学生选课"
+      >
         <el-table-column type="index" label="#" width="56" />
         <el-table-column prop="stuNo" label="学号" width="140" />
         <el-table-column prop="studentName" label="姓名" width="120" />
@@ -106,3 +116,11 @@ async function handleExport() {
   }
 }
 </script>
+
+<style scoped>
+/* 表格吃满卡片剩余高度，表头固定，滚动条只出现在表格内部 */
+.page-container .students-table {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+</style>

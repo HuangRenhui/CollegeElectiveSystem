@@ -26,10 +26,6 @@ export function updateCourseStatus(id, status) {
   return request({ url: `/admin/courses/${id}/status/${status}`, method: 'put' })
 }
 
-export function preloadCourseCache(semesterId) {
-  return request({ url: '/admin/courses/cache/preload', method: 'post', params: { semesterId } })
-}
-
 export function syncSelectionCount() {
   return request({ url: '/admin/courses/selection/sync', method: 'post' })
 }
@@ -132,6 +128,126 @@ export function deleteClassroom(id) {
   return request({ url: `/admin/classrooms/${id}`, method: 'delete' })
 }
 
+// ============================ 批量操作 ============================
+
+/** 批量变更课程状态：0-下架 1-正常 2-已结课 */
+export function batchCourseStatus(ids, status) {
+  return request({ url: '/admin/courses/batch/status', method: 'post', data: ids, params: { status } })
+}
+
+export function batchDeleteCourses(ids) {
+  return request({ url: '/admin/courses/batch/delete', method: 'post', data: ids })
+}
+
+export function batchStudentStatus(ids, status) {
+  return request({ url: '/admin/students/batch/status', method: 'post', data: ids, params: { status } })
+}
+
+export function batchResetStudentPassword(ids) {
+  return request({ url: '/admin/students/batch/reset-password', method: 'post', data: ids })
+}
+
+export function batchDeleteStudents(ids) {
+  return request({ url: '/admin/students/batch/delete', method: 'post', data: ids })
+}
+
+export function batchTeacherStatus(ids, status) {
+  return request({ url: '/admin/teachers/batch/status', method: 'post', data: ids, params: { status } })
+}
+
+export function batchResetTeacherPassword(ids) {
+  return request({ url: '/admin/teachers/batch/reset-password', method: 'post', data: ids })
+}
+
+export function batchDeleteTeachers(ids) {
+  return request({ url: '/admin/teachers/batch/delete', method: 'post', data: ids })
+}
+
+export function batchDeleteDepartments(ids) {
+  return request({ url: '/admin/departments/batch/delete', method: 'post', data: ids })
+}
+
+export function batchDeleteMajors(ids) {
+  return request({ url: '/admin/majors/batch/delete', method: 'post', data: ids })
+}
+
+export function batchDeleteClassrooms(ids) {
+  return request({ url: '/admin/classrooms/batch/delete', method: 'post', data: ids })
+}
+
+/** 批量变更公告状态：0-草稿 1-发布 2-下架 */
+export function batchNoticeStatus(ids, status) {
+  return request({ url: '/admin/notices/batch/status', method: 'post', data: ids, params: { status } })
+}
+
+export function batchDeleteNotices(ids) {
+  return request({ url: '/admin/notices/batch/delete', method: 'post', data: ids })
+}
+
+/** 批量变更评价状态：2-公开 3-隐藏；reason 必填 */
+export function batchReviewStatus(ids, status, reason) {
+  return request({ url: '/admin/reviews/batch/status', method: 'post', data: ids, params: { status, reason } })
+}
+
+export function batchDeleteReviews(ids, reason) {
+  return request({ url: '/admin/reviews/batch/delete', method: 'post', data: ids, params: { reason } })
+}
+
+/** 一键公开：指定学期内所有未公开评价（含已隐藏）置为已公开；semesterId 为空表示全部学期 */
+export function publishAllReviews(semesterId, reason) {
+  return request({ url: '/admin/reviews/publish-all', method: 'post', params: { semesterId, reason } })
+}
+
+export function batchDeleteSemesters(ids) {
+  return request({ url: '/admin/semesters/batch/delete', method: 'post', data: ids })
+}
+
+// ============================ Excel 导入 ============================
+
+/** 下载导入模板（blob，配合 utils/download.js 使用） */
+export function downloadImportTemplate(module) {
+  return request({ url: `/admin/excel/template/${module}`, method: 'get', responseType: 'blob' })
+}
+
+/** 批量导入：module 为 course/student/teacher/department/major/classroom */
+export function importExcel(module, file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  // 不手动设置 Content-Type：axios 检测到 FormData 时会交给浏览器补 boundary
+  return request({ url: `/admin/excel/import/${module}`, method: 'post', data: formData, timeout: 60000 })
+}
+
+/**
+ * 按模块导出数据。
+ *
+ * <p><b>范围优先级</b>：{@code ids} 非空时只导出这些记录；
+ * 否则带上 {@code filters}（当前筛选条件），后端按条件导出；
+ * 两者都为空才是全量导出。</p>
+ *
+ * <p>空值（空串 / null / undefined）一律不发送：后端把空串当作「无条件」，
+ * 但显式传一个空的 {@code deptId=} 会让 Swagger 与日志都难以判断意图。</p>
+ *
+ * <p>数组拼成逗号串而不是让 axios 序列化成 {@code ids[]=1&ids[]=2}：
+ * Spring 的 {@code @RequestParam List<Long>} 只认 {@code ids=1,2,3} 这种形式。</p>
+ */
+export function exportExcel(module, ids, filters = {}) {
+  const params = {}
+  Object.entries(filters || {}).forEach(([key, value]) => {
+    if (value === null || value === undefined || String(value).trim() === '') return
+    params[key] = value
+  })
+  if (ids && ids.length) {
+    params.ids = ids.join(',')
+  }
+  return request({
+    url: `/admin/excel/export/${module}`,
+    method: 'get',
+    params,
+    responseType: 'blob',
+    timeout: 120000
+  })
+}
+
 // ============================ 学期管理 ============================
 
 export function pageSemesters(params) {
@@ -172,8 +288,41 @@ export function updateNoticeStatus(id, status) {
   return request({ url: `/admin/notices/${id}/status/${status}`, method: 'put' })
 }
 
+/** 置顶/取消置顶：1-置顶 0-取消；同一角色可见的置顶只保留一条 */
+export function updateNoticeTop(id, topFlag) {
+  return request({ url: `/admin/notices/${id}/top/${topFlag}`, method: 'put' })
+}
+
 export function deleteNotice(id) {
   return request({ url: `/admin/notices/${id}`, method: 'delete' })
+}
+
+// ============================ 登录锁定 ============================
+
+/** 登录失败锁定列表（ACCOUNT：账号+IP，IP：来源 IP 跨账号） */
+export function listLoginLocks() {
+  return request({ url: '/admin/system/login-locks', method: 'get' })
+}
+
+/** 按账号解锁（清除该账号在所有来源 IP 下的失败计数） */
+export function unlockLoginAccount(username) {
+  return request({
+    url: `/admin/system/login-locks/account/${encodeURIComponent(username)}`,
+    method: 'delete'
+  })
+}
+
+/** 按来源 IP 解锁 */
+export function unlockLoginIp(ip) {
+  return request({
+    url: `/admin/system/login-locks/ip/${encodeURIComponent(ip)}`,
+    method: 'delete'
+  })
+}
+
+/** 清除全部登录失败计数 */
+export function unlockAllLoginLocks() {
+  return request({ url: '/admin/system/login-locks', method: 'delete' })
 }
 
 // ============================ 系统管理 ============================
@@ -195,6 +344,11 @@ export function resetUserPassword(userId, newPassword = '123456') {
 /** 查询指定学生的选课记录（供代选弹窗展示与退选操作） */
 export function listStudentSelections(studentId, params) {
   return request({ url: `/admin/students/${studentId}/selections`, method: 'get', params })
+}
+
+/** 查询指定学生的可选课程（后端已排除该生本学期已选修课程），供代选弹窗列表 */
+export function listAvailableCoursesForStudent(studentId, params) {
+  return request({ url: `/admin/students/${studentId}/available-courses`, method: 'get', params })
 }
 
 /** 教务代选：为学生添加课程（selectType = 2） */
