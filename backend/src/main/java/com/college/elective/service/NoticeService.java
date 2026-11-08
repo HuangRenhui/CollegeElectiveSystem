@@ -38,6 +38,19 @@ public interface NoticeService extends IService<Notice> {
     void updateStatus(Long id, Integer status);
 
     /**
+     * 置顶 / 取消置顶。
+     *
+     * <p>约束：<b>同一角色可见的置顶公告最多 1 条</b>。可见范围按 target_role 计算：
+     * {@code ALL} 对所有人可见，{@code STUDENT} / {@code TEACHER} 只对对应角色可见。
+     * 因此置顶一条 ALL 公告会取消全部置顶；置顶 STUDENT（或 TEACHER）公告只会取消
+     * ALL 与同角色的置顶，另一角色的专属置顶保留。</p>
+     *
+     * @param id      公告ID
+     * @param topFlag 1-置顶 0-取消置顶
+     */
+    void updateTopFlag(Long id, Integer topFlag);
+
+    /**
      * 删除公告。
      */
     void deleteNotice(Long id);

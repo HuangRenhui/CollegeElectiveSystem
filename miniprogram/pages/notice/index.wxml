@@ -32,8 +32,6 @@
       </view>
 
       <view class="item__meta text-muted">
-        <text>{{item.publisher}}</text>
-        <text class="dot">·</text>
         <text>{{item.publishTime}}</text>
         <text class="dot">·</text>
         <text>浏览 {{item.viewCount}}</text>

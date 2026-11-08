@@ -35,6 +35,22 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
     /** 已读 */
     private static final int READ = 1;
 
+    /**
+     * 给单个接收人发送一条站内信。
+     *
+     * <p>{@code receiverId} 是 {@code sys_user.id}，不是 {@code student.id}——
+     * 这两张表的 ID 会在不同时间点错开，混用会发给错误的人。</p>
+     *
+     * <p>{@code bizId}/{@code bizType} 用于把消息关联回业务对象
+     * （如成绩发布关联课程、审核结果关联申请单），前端据此跳转。</p>
+     *
+     * @param receiverId 接收人用户ID，不可为空
+     * @param msgType    消息类型，决定前端图标与分类筛选
+     * @param title      标题
+     * @param content    正文
+     * @param bizId      关联业务ID，可为空
+     * @param bizType    关联业务类型，可为空
+     */
     @Override
     public void send(Long receiverId, String msgType, String title, String content,
                      Long bizId, String bizType) {
@@ -43,6 +59,22 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
         log.debug("[站内信] 发送 receiverId={}, msgType={}, title={}", receiverId, msgType, title);
     }
 
+    /**
+     * 批量发送同一条站内信给多个接收人。
+     *
+     * <p>空列表直接返回而不报错：调用方（如成绩发布、批量审核）在「没有需要通知的人」
+     * 时属于正常场景，不应因此让主流程失败。</p>
+     *
+     * <p>用 {@code saveBatch} 而不是循环 {@code save}：单条插入的往返次数与接收人数成正比，
+     * 一个教学班几百人时差异明显。MyBatis-Plus 默认每批 1000 条。</p>
+     *
+     * @param receiverIds 接收人用户ID列表，为 {@code null} 或空时不做任何事
+     * @param msgType     消息类型
+     * @param title       标题
+     * @param content     正文
+     * @param bizId       关联业务ID
+     * @param bizType     关联业务类型
+     */
     @Override
     public void sendBatch(List<Long> receiverIds, String msgType, String title, String content,
                           Long bizId, String bizType) {
@@ -57,6 +89,16 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
         log.debug("[站内信] 批量发送 {} 条, msgType={}, title={}", list.size(), msgType, title);
     }
 
+    /**
+     * 分页查询「我」的站内信。
+     *
+     * <p>接收人由 {@link SecurityUtils#getUserId()} 从令牌解析，<b>不接受前端传入</b>，
+     * 否则改一个参数就能查看他人站内信。</p>
+     *
+     * @param pageNum  页码，为空时取 1
+     * @param pageSize 每页条数，为空时取 10，上限由分页插件收敛
+     * @param readFlag 已读状态筛选（0 未读 / 1 已读），为空则不过滤
+     */
     @Override
     public PageResult<MessageNotice> pageMyMessages(Long pageNum, Long pageSize, Integer readFlag) {
         Long userId = SecurityUtils.getUserId();
@@ -70,6 +112,14 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
         return PageResult.of(page);
     }
 
+    /**
+     * 统计「我」的未读站内信数量，用于顶部红点。
+     *
+     * <p>只做 {@code count} 不查列表：该接口会被前端频繁轮询，
+     * 返回整页数据既浪费带宽也浪费内存。</p>
+     *
+     * @return 未读条数
+     */
     @Override
     public long countMyUnread() {
         return count(new LambdaQueryWrapper<MessageNotice>()
@@ -77,6 +127,17 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
             .eq(MessageNotice::getReadFlag, 0));
     }
 
+    /**
+     * 把一条站内信标记为已读。
+     *
+     * <p>两道校验：消息必须存在；消息的接收人必须是当前用户。
+     * 越权改他人的已读状态本身不敏感，但属于逻辑越权，一律拦截。</p>
+     *
+     * <p><b>幂等</b>：重复标记不报错也不刷新时间——前端可能在「打开详情」
+     * 和「点击确认」时各调一次，若每次都更新时间，已读时间会失真。</p>
+     *
+     * @param messageId 消息ID，不可为空
+     */
     @Override
     public void markRead(Long messageId) {
         Long userId = SecurityUtils.getUserId();
@@ -98,6 +159,15 @@ public class MessageNoticeServiceImpl extends ServiceImpl<MessageNoticeMapper, M
             .set(MessageNotice::getReadTime, LocalDateTime.now()));
     }
 
+    /**
+     * 把「我」的全部未读站内信标记为已读。
+     *
+     * <p>用一条 {@code UPDATE ... WHERE receiver_id=? AND read_flag=0} 完成，
+     * 而不是先查出列表再逐条更新：后者在消息多时会产生成百上千次往返。
+     * 条件里带上 {@code read_flag=0} 既避免重复刷新已读时间，也缩小了锁范围。</p>
+     *
+     * @return 本次实际标记的条数，前端可据此提示「已读 N 条」
+     */
     @Override
     public int markAllRead() {
         Long userId = SecurityUtils.getUserId();
