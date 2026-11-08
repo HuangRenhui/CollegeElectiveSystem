@@ -13,14 +13,14 @@
     </div>
 
     <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>我的选课记录（{{ total }} 条）</span>
-          <el-button link type="primary" @click="loadData">刷新</el-button>
-        </div>
-      </template>
-
-      <el-table v-loading="loading" :data="list" stripe>
+      <el-table
+        v-loading="loading"
+        :data="list"
+        stripe
+        border
+        scrollbar-always-on
+        height="calc(100vh - 272px)"
+      >
         <el-table-column type="index" label="#" width="56" />
         <el-table-column prop="courseCode" label="课程编号" width="110" />
         <el-table-column prop="courseName" label="课程名称" min-width="160" show-overflow-tooltip />
@@ -34,6 +34,7 @@
         </el-table-column>
         <el-table-column prop="teacherName" label="授课教师" width="100" />
         <el-table-column prop="credit" label="学分" width="80" />
+        <el-table-column prop="scheduleText" label="上课时间" min-width="180" show-overflow-tooltip />
         <el-table-column prop="selectTime" label="选课时间" width="165" />
         <el-table-column label="状态" width="100">
           <template #default="{ row }">
@@ -52,8 +53,19 @@
         </el-table-column>
         <el-table-column label="操作" width="180" fixed="right">
           <template #default="{ row }">
+            <!-- 可退选与否由后端按 dropCourse 的闸门计算（dropAllowed / dropBlockReason），
+                 前端不再自行拼「status===1 就能退」的条件，避免与接口判定不一致 -->
+            <el-tooltip
+              v-if="row.status === 1 && row.dropAllowed === false"
+              :content="row.dropBlockReason || '当前不可退课'"
+              placement="top"
+            >
+              <span>
+                <el-button link type="danger" disabled>退课</el-button>
+              </span>
+            </el-tooltip>
             <el-button
-              v-if="row.status === 1"
+              v-else-if="row.status === 1"
               link
               type="danger"
               :loading="droppingId === row.courseId"

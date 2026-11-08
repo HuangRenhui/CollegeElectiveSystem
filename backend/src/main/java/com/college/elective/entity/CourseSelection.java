@@ -46,10 +46,36 @@ public class CourseSelection extends BaseEntity {
     @Schema(description = "总评成绩")
     private BigDecimal score;
 
-    @Schema(description = "选课方式：1-正常选课 2-管理员代选")
+    @Schema(description = "选课方式：1-正常选课 2-管理员代选 3-抽签中签 4-调剂中签")
     private Integer selectType;
 
+    @Schema(description = "抽签轮次：0-非抽签 1-R1 2-R2")
+    private Integer lotteryRound;
+
+    @Schema(description = "本轮结果是否禁止退选：0-可退 1-禁退")
+    private Integer dropLocked;
+
     // ---------------- 非数据库字段 ----------------
+
+    /**
+     * 当前记录是否可退选。
+     *
+     * <p>由后端按 {@code dropCourse} 的闸门逐条计算后回填，前端只负责渲染，
+     * 避免各页面各自复写一遍退选条件导致按钮与接口判定不一致。</p>
+     */
+    @Schema(description = "当前是否可退选（后端计算）")
+    @TableField(exist = false)
+    private Boolean dropAllowed;
+
+    /** 不可退选的具体原因；可退选时为 {@code null}，用于前端 tooltip 提示 */
+    @Schema(description = "不可退选原因（可退选时为空）")
+    @TableField(exist = false)
+    private String dropBlockReason;
+
+    /** 课程是否允许退选：0-否 1-是（取自 {@code course.selectable}，参与可退选判定） */
+    @Schema(description = "课程是否允许退选：0-否 1-是")
+    @TableField(exist = false)
+    private Integer selectable;
 
     @Schema(description = "课程编号")
     @TableField(exist = false)

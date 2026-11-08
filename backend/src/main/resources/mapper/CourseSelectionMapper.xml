@@ -13,12 +13,15 @@
         sel.status,
         sel.score,
         sel.select_type,
+        sel.lottery_round,
+        sel.drop_locked,
         sel.create_time,
         sel.update_time,
         c.course_code AS courseCode,
         c.course_name AS courseName,
         c.credit AS credit,
         c.course_type AS courseType,
+        c.selectable AS selectable,
         tu.real_name AS teacherName
         FROM course_selection sel
         INNER JOIN course c ON c.id = sel.course_id AND c.deleted = 0
@@ -31,6 +34,13 @@
         </if>
         <if test="status != null">
             AND sel.status = #{status}
+        </if>
+        <if test="selectType != null">
+            AND sel.select_type = #{selectType}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (c.course_name LIKE CONCAT('%', #{keyword}, '%')
+            OR c.course_code LIKE CONCAT('%', #{keyword}, '%'))
         </if>
         ORDER BY sel.select_time DESC
     </select>
@@ -90,7 +100,7 @@
           AND semester_id = #{semesterId}
     </select>
 
-    <!-- 批量查询所选课程的有效选课学生，一次 IO 供缓存预热使用 -->
+    <!-- 批量查询所选课程的有效选课记录，一次 IO 供已选人数重算分组使用 -->
     <select id="selectValidSelectionsByCourseIds" resultType="com.college.elective.entity.CourseSelection">
         SELECT sel.course_id AS courseId,
         sel.student_id       AS studentId
@@ -102,6 +112,20 @@
             #{courseId}
         </foreach>
         ORDER BY sel.course_id ASC, sel.student_id ASC
+    </select>
+
+    <!-- 抽签快照：一次取出本学期全部有效选课，供名额统计与撞课判定使用 -->
+    <select id="selectValidSelectionsBySemester" resultType="com.college.elective.entity.CourseSelection">
+        SELECT sel.student_id,
+        sel.course_id,
+        sel.select_type,
+        sel.lottery_round,
+        sel.drop_locked
+        FROM course_selection sel
+        WHERE sel.deleted = 0
+        AND sel.status = 1
+        AND sel.semester_id = #{semesterId}
+        ORDER BY sel.student_id ASC, sel.course_id ASC
     </select>
 
 </mapper>

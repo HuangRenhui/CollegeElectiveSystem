@@ -22,7 +22,9 @@ public interface CourseSelectionMapper extends BaseMapper<CourseSelection> {
     IPage<CourseSelection> selectStudentSelections(IPage<CourseSelection> page,
                                                    @Param("studentId") Long studentId,
                                                    @Param("semesterId") Long semesterId,
-                                                   @Param("status") Integer status);
+                                                   @Param("status") Integer status,
+                                                   @Param("selectType") Integer selectType,
+                                                   @Param("keyword") String keyword);
 
     /**
      * 查询教师的课程选课名单。
@@ -49,7 +51,7 @@ public interface CourseSelectionMapper extends BaseMapper<CourseSelection> {
     Long countBySemester(@Param("semesterId") Long semesterId);
 
     /**
-     * 批量查询所选课程的有效选课学生（一次查出，供缓存预热使用）。
+     * 批量查询所选课程的有效选课记录（一次查出，供已选人数重算分组使用）。
      *
      * <p>入参为空集合时由调用方保证不触发查询，避免生成 {@code IN ()} 非法 SQL。</p>
      *
@@ -58,4 +60,16 @@ public interface CourseSelectionMapper extends BaseMapper<CourseSelection> {
      */
     List<CourseSelection> selectValidSelectionsByCourseIds(
         @Param("courseIds") Collection<Long> courseIds);
+
+    /**
+     * 查询某学期全部有效选课记录（抽签快照使用）。
+     *
+     * <p>抽签必须在<b>一次查询</b>里拿到「谁已占用哪门课」，用于：
+     * ① 计算课程剩余名额（{@code maxCapacity - 已选人数}）；
+     * ② 把已选课程的时段作为学生的「已锁定占用」，避免抽签结果撞课。</p>
+     *
+     * @param semesterId 学期ID
+     * @return 扁平的选课记录（仅填充 studentId / courseId / selectType / lotteryRound / dropLocked）
+     */
+    List<CourseSelection> selectValidSelectionsBySemester(@Param("semesterId") Long semesterId);
 }
