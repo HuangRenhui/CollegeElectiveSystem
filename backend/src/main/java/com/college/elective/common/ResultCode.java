@@ -50,12 +50,46 @@ public enum ResultCode {
     COURSE_CACHE_NOT_READY(3010, "课程缓存尚未就绪，请稍后重试"),
     SYSTEM_BUSY(3011, "系统繁忙，请稍后重试"),
     SELECTION_CONFLICT(3012, "选课冲突：%s"),
+    /**
+     * 抽签第二轮结果为最终结果，不允许退选。
+     *
+     * <p>不复用 {@link #DROP_NOT_ALLOWED}(3009)：3009 面向「课程本身不可退」，
+     * 前端应给出不同文案与不同引导（3013 提示「联系教务处理」）。</p>
+     */
+    SELECTION_DROP_LOCKED(3013, "本轮分配结果为最终结果，不可退选"),
+    LOTTERY_PHASE_INVALID(3014, "当前抽签阶段不允许该操作"),
+    WISH_NOT_FOUND(3015, "志愿不存在"),
+    WISH_LIMIT_EXCEEDED(3016, "志愿数量或点数超出上限"),
+    LOTTERY_BATCH_NOT_FOUND(3017, "抽签批次不存在"),
+    /**
+     * 历史学期只读。
+     *
+     * <p>非当前学期或已过结束日期的学期只允许查看抽签记录，
+     * 不能再开启填报、执行抽签、回滚或恢复流程。</p>
+     */
+    SEMESTER_ARCHIVED(3018, "该学期已结束，仅可查看历史记录"),
+    COURSE_FINISHED_CANNOT_SELECT(3019, "该课程已修完，不可重复代选"),
+
 
     // ---------------- 成绩 ----------------
     GRADE_NOT_FOUND(4001, "成绩记录不存在"),
     GRADE_ALREADY_PUBLISHED(4002, "成绩已发布，无法修改"),
     GRADE_SCORE_ILLEGAL(4003, "成绩取值必须在 0-100 之间"),
     NOT_COURSE_TEACHER(4004, "您不是该课程的授课教师"),
+    /**
+     * 单生成绩更正未填写原因。
+     *
+     * <p>不复用 {@link #PARAM_ERROR}(400)：成绩更正的原因会写进
+     * {@code grade_change_log} 供复核，属于业务强制项，前端需要单独提示。</p>
+     */
+    GRADE_CHANGE_REASON_REQUIRED(4005, "成绩更正必须填写原因"),
+    /**
+     * 只有已发布的成绩才需要更正。
+     *
+     * <p>与 {@link #GRADE_ALREADY_PUBLISHED}(4002) 恰好相反：4002 用于
+     * 「已发布不能直接改」，本码用于「草稿不需要撤回」，两者不可混用。</p>
+     */
+    GRADE_NOT_PUBLISHED(4006, "该成绩尚未发布，无需撤回"),
 
     // ---------------- 系统 ----------------
     DATA_NOT_FOUND(5001, "数据不存在"),
@@ -63,6 +97,7 @@ public enum ResultCode {
     OPERATION_FORBIDDEN(5003, "该数据禁止被删除或修改"),
     SEMESTER_NOT_FOUND(5004, "学期不存在"),
     CURRENT_SEMESTER_NOT_SET(5005, "尚未设置当前学期"),
+    DATA_CONFLICT(5006, "数据已被其他操作修改，请刷新后重试"),
 
     // ---------------- 教学评价 ----------------
     REVIEW_NOT_FOUND(6001, "评价记录不存在"),

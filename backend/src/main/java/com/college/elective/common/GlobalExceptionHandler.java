@@ -137,7 +137,7 @@ public class GlobalExceptionHandler {
     }
 
     /**
-     * 异步请求超时（如排队轮询、长轮询）。
+     * 异步请求超时。
      */
     @ExceptionHandler(AsyncRequestTimeoutException.class)
     public Result<Void> handleAsyncTimeout(AsyncRequestTimeoutException e, HttpServletResponse response) {

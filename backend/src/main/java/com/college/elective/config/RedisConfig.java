@@ -17,7 +17,14 @@ import org.springframework.data.redis.serializer.GenericJackson2JsonRedisSeriali
 import org.springframework.data.redis.serializer.StringRedisSerializer;
 
 /**
- * Redis 配置：序列化方式、缓存管理器以及选课、退课、登录失败计数等原子脚本。
+ * Redis 配置：序列化方式与原子脚本。
+ *
+ * <p>Redis 在系统中承担三类职责：令牌白名单、登录失败计数、抽签单写者锁
+ * （按令牌释放，保证只释放自己的锁）。对应脚本：</p>
+ * <ul>
+ *   <li>{@code record_login_fail.lua}：登录失败计数累加、TTL 设置与索引登记；</li>
+ *   <li>{@code release_lock.lua}：校验令牌后删除锁。</li>
+ * </ul>
  */
 @Configuration
 public class RedisConfig {
@@ -48,34 +55,6 @@ public class RedisConfig {
     }
 
     /**
-     * 选课原子脚本：查重 + 扣减余量 + 写入已选集合。
-     *
-     * <p>调用时需传入 {@code [capacityKey, selectedKey, lockKey]} 与
-     * {@code [studentId, ttlSeconds]}。回源锁存在时脚本返回 3，避免预占被覆盖。</p>
-     */
-    @Bean
-    public DefaultRedisScript<Long> selectCourseScript() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/select_course.lua"));
-        script.setResultType(Long.class);
-        return script;
-    }
-
-    /**
-     * 退课原子脚本：移除已选记录 + 归还余量。
-     *
-     * <p>调用时需传入 {@code [capacityKey, selectedKey, lockKey]} 与
-     * {@code [studentId, ttlSeconds]}。回源锁存在时返回 2，由调用方重试。</p>
-     */
-    @Bean
-    public DefaultRedisScript<Long> dropCourseScript() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/drop_course.lua"));
-        script.setResultType(Long.class);
-        return script;
-    }
-
-    /**
      * 登录失败计数原子脚本：计数累加并设置首次失败的过期时间。
      *
      * <p>将 INCR 与 EXPIRE 合并为一次原子执行，避免两条命令之间出现异常
@@ -89,47 +68,15 @@ public class RedisConfig {
         return script;
     }
 
-    @Bean
-    public DefaultRedisScript<Long> rebuildCourseCacheScript() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/rebuild_course_cache.lua"));
-        script.setResultType(Long.class);
-        return script;
-    }
-
+    /**
+     * 按令牌释放分布式锁：避免误删后来者持有的锁。
+     *
+     * <p>抽签执行时的单写者锁（{@code elective:lottery:draw:lock:*}）复用它。</p>
+     */
     @Bean
     public DefaultRedisScript<Long> releaseLockScript() {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setLocation(new ClassPathResource("lua/release_lock.lua"));
-        script.setResultType(Long.class);
-        return script;
-    }
-
-    /**
-     * 选课排队取号脚本：幂等发号 + 队列容量控制。
-     *
-     * <p>调用时 KEYS 依次为 {@code [qstartKey, seqKey, queueKey, tokenKey]}，
-     * ARGV 依次为 {@code [studentId, maxQueueSize, tokenTtlSeconds, nowMillis]}，
-     * 返回 {@code -1} 表示队列已满，正数表示排队号。</p>
-     */
-    @Bean
-    public DefaultRedisScript<Long> acquireQueueTokenScript() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/acquire_queue_token.lua"));
-        script.setResultType(Long.class);
-        return script;
-    }
-
-    /**
-     * 排队令牌释放脚本：放弃排队或选课成功后清理占位。
-     *
-     * <p>调用时 KEYS 为 {@code [queueKey, tokenKey]}，ARGV 为 {@code [studentId]}，
-     * 幂等，重复调用不报错。</p>
-     */
-    @Bean
-    public DefaultRedisScript<Long> releaseQueueTokenScript() {
-        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
-        script.setLocation(new ClassPathResource("lua/release_queue_token.lua"));
         script.setResultType(Long.class);
         return script;
     }

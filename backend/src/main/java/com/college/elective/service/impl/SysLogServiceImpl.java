@@ -31,6 +31,19 @@ public class SysLogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> impleme
     /** 分批清理的最大轮次，防止异常情况下无限循环 */
     private static final int CLEAN_MAX_ROUNDS = 1000;
 
+    /**
+     * 异步保存一条操作日志。
+     *
+     * <p>日志是旁路数据，<b>绝不能影响主业务</b>：因此这里用 {@code @Async} 丢到独立线程池，
+     * 并在线程内捕获异常只打 warn。若不捕获，异步线程里的异常既不会回滚业务事务，
+     * 也不会被全局异常处理器捕获，只会静默消失。</p>
+     *
+     * <p>使用独立线程池 {@code operationLogExecutor} 而不是默认
+     * {@code SimpleAsyncTaskExecutor}：默认实现每次创建新线程，日志量大时会拖垮 JVM。
+     * 独立池还能把日志堆积与业务线程隔离，避免日志写慢时抢占业务资源。</p>
+     *
+     * @param sysLog 日志实体，{@code createTime} 为空时自动填充当前时间
+     */
     @Async("operationLogExecutor")
     @Override
     public void saveAsync(SysLog sysLog) {
@@ -47,6 +60,21 @@ public class SysLogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> impleme
 
     }
 
+    /**
+     * 分页查询操作日志。
+     *
+     * <p>三个条件都是「有值才生效」：{@code keyword} 同时模糊匹配操作人、操作名、请求路径，
+     * 便于「按一个人查」和「按一个接口查」两种常见排查路径。</p>
+     *
+     * <p>结果按 ID 倒序而不是按 {@code create_time} 倒序：同一秒内可能写入多条日志，
+     * 按时间排序会出现顺序抖动；ID 自增，天然等价于写入顺序，分页也更稳定。</p>
+     *
+     * @param pageNum  页码，非正数由分页插件归一化
+     * @param pageSize 每页条数，上限 {@code Pages.MAX_SIZE}
+     * @param keyword  关键字，匹配操作人/操作名/请求路径
+     * @param module   模块名精确匹配，为空不过滤
+     * @param success  是否成功（1 成功 / 0 失败），为空不过滤
+     */
     @Override
     public PageResult<SysLog> pageLogs(Long pageNum, Long pageSize, String keyword,
                                        String module, Integer success) {

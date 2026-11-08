@@ -8,10 +8,15 @@ import { calibrate } from '@/utils/serverTime'
 
 NProgress.configure({ showSpinner: false, minimum: 0.15 })
 
+/**
+ * 不在这里写死 Content-Type：
+ * axios 会按 body 类型自动设置（对象 → application/json；FormData → 留给浏览器补
+ * multipart boundary）。一旦全局写死 application/json，Excel 上传会被后端拒成
+ * 「Current request is not a multipart request」。
+ */
 const service = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
-  timeout: 20000,
-  headers: { 'Content-Type': 'application/json;charset=UTF-8' }
+  timeout: 20000
 })
 
 /** 是否已弹出登录失效提示，避免并发请求重复弹窗 */
@@ -66,11 +71,16 @@ service.interceptors.response.use(
       return Promise.reject(new Error(data.message || '登录状态已失效'))
     }
 
-    ElMessage.error(data.message || '请求失败')
+    // silent：调用方主动探测型请求（如判断当前学期是否启用抽签），
+    // 失败属于预期结果，不应给用户弹提示
+    if (!response.config.silent) {
+      ElMessage.error(data.message || '请求失败')
+    }
     return Promise.reject(new Error(data.message || '请求失败'))
   },
   (error) => {
     NProgress.done()
+    const silent = error.config?.silent
     const status = error.response?.status
     // 后端已按语义返回真实 HTTP 状态码，响应体里带有可读的业务提示，
     // 优先透传该提示，避免把所有 4xx 都显示成「网络异常」
@@ -81,30 +91,30 @@ service.interceptors.response.use(
       return Promise.reject(error)
     }
     if (status === 403) {
-      ElMessage.error(serverMessage || '没有操作权限，请联系管理员')
+      if (!silent) ElMessage.error(serverMessage || '没有操作权限，请联系管理员')
       return Promise.reject(error)
     }
     if (status === 404) {
-      ElMessage.error(serverMessage || '请求的接口不存在')
+      if (!silent) ElMessage.error(serverMessage || '请求的接口不存在')
       return Promise.reject(error)
     }
     if (status === 429) {
-      ElMessage.error(serverMessage || '操作过于频繁，请稍后再试')
+      if (!silent) ElMessage.error(serverMessage || '操作过于频繁，请稍后再试')
       return Promise.reject(error)
     }
     if (status >= 500) {
-      ElMessage.error(serverMessage || '服务器内部错误，请联系管理员')
+      if (!silent) ElMessage.error(serverMessage || '服务器内部错误，请联系管理员')
       return Promise.reject(error)
     }
     if (serverMessage) {
-      ElMessage.error(serverMessage)
+      if (!silent) ElMessage.error(serverMessage)
       return Promise.reject(error)
     }
 
     const message = error.code === 'ECONNABORTED'
       ? '请求超时，请稍后重试'
       : error.message || '网络异常，请检查网络连接'
-    ElMessage.error(message)
+    if (!silent) ElMessage.error(message)
     return Promise.reject(error)
   }
 )
@@ -145,12 +155,23 @@ function handleUnauthorized(message) {
     })
 }
 
+/**
+ * 跳转登录页。
+ *
+ * <p>这里必须整页跳转，不能只在 SPA 内 router.replace：401 往往发生在别的
+ * 导航还没结束的时候，两次导航互相取消后会出现「地址栏已经是 /login、
+ * router.currentRoute 也是 /login，但页面仍渲染旧 Layout」的僵死状态。
+ * 整页跳转虽然多一次加载，但能保证路由、应用状态与渲染三者一致。</p>
+ */
 function redirectToLogin() {
-  const currentPath = router.currentRoute.value.fullPath
-  router.replace({
-    path: '/login',
-    query: currentPath && currentPath !== '/login' ? { redirect: currentPath } : {}
-  })
+  const current = router.currentRoute.value
+  // 守卫失败时可能已经把地址改成 /login，此时沿用其中的 redirect，
+  // 避免再包一层变成 /login?redirect=/login?redirect=...
+  const redirectFrom = current.path === '/login'
+    ? (typeof current.query.redirect === 'string' ? current.query.redirect : '')
+    : current.fullPath
+  const query = redirectFrom ? `?redirect=${encodeURIComponent(redirectFrom)}` : ''
+  window.location.replace(`/login${query}`)
 }
 
 export default service

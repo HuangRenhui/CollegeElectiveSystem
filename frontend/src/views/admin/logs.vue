@@ -9,6 +9,7 @@
       </el-select>
       <el-button type="primary" @click="handleSearch">查询</el-button>
       <el-button @click="handleReset">重置</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
       <div class="search-bar__spacer"></div>
       <el-button type="danger" plain :icon="Delete" :loading="cleaning" @click="handleClean">
         清理 90 天前日志
@@ -16,25 +17,19 @@
     </div>
 
     <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>操作日志（{{ total }} 条）</span>
-          <el-button link type="primary" @click="loadData">刷新</el-button>
-        </div>
-      </template>
-
-      <el-table v-loading="loading" :data="list" stripe>
+      <el-table
+        v-loading="loading"
+        :data="list"
+        class="logs-table"
+        stripe
+        border
+        scrollbar-always-on
+        height="100%"
+      >
         <el-table-column prop="username" label="操作人" width="110" />
         <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="operation" label="操作" width="150" />
         <el-table-column prop="requestUri" label="请求地址" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="method" label="方法" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="ip" label="IP" width="130" />
-        <el-table-column label="耗时" width="100">
-          <template #default="{ row }">
-            <span :class="{ 'text-danger': row.costTime > 1000 }">{{ row.costTime }} ms</span>
-          </template>
-        </el-table-column>
         <el-table-column label="结果" width="90">
           <template #default="{ row }">
             <el-tag :type="row.success === 1 ? 'success' : 'danger'" size="small">
@@ -42,6 +37,13 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="耗时" width="100">
+          <template #default="{ row }">
+            <span :class="{ 'text-danger': row.costTime > 1000 }">{{ row.costTime }} ms</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="method" label="方法" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="ip" label="IP" width="130" />
         <el-table-column prop="createTime" label="操作时间" width="165" />
         <el-table-column label="详情" width="80" fixed="right">
           <template #default="{ row }">
@@ -94,7 +96,7 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete } from '@element-plus/icons-vue'
+import { Delete, Refresh } from '@element-plus/icons-vue'
 import { pageLogs, cleanLogs } from '@/api/admin'
 
 defineOptions({ name: 'AdminLogs' })
@@ -162,6 +164,12 @@ function handleClean() {
 <style lang="scss" scoped>
 .search-bar__spacer {
   flex: 1;
+}
+
+/* 表格吃满卡片剩余高度，避免底部留白 */
+.page-container .logs-table {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .log-pre {

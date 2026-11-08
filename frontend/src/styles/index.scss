@@ -22,8 +22,61 @@ a {
 }
 
 // ---------------------------- 通用布局 ----------------------------
+/**
+ * 列表页统一撑满视口高度。
+ *
+ * <p>结构约定：page-container（flex 列）→ search-bar（固定）→ el-card（占满剩余）→
+ * card body（flex 列）→ toolbar（固定）+ el-table（占满）+ pagination（贴底）。</p>
+ *
+ * <p>目的：表格的纵向/横向滚动条始终落在可视区内，不必把页面滚到最底部才能拖动。
+ * 只对「内部包含表格」的卡片生效，避免影响数据概览这类多卡片页面。</p>
+ */
 .page-container {
   padding: 16px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+
+  /**
+   * flex 列里的子元素默认 flex-shrink:1。带 overflow:hidden 的元素（如 el-alert）
+   * 的自动最小高度为 0，被压缩后只剩上下内边距，表现为「顶部横幅被下方卡片挡住」。
+   * 这里统一禁止压缩，仍用下方 :has(.el-table) 规则让表格卡片撑满剩余高度。
+   */
+  > * {
+    flex-shrink: 0;
+  }
+
+  // 列表内容统一居中（表头与单元格），避免各页面各自写 align 导致风格不一致
+  .el-table th.el-table__cell,
+  .el-table td.el-table__cell {
+    text-align: center;
+  }
+
+  > .el-card:has(.el-table) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+
+    > .el-card__body {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+  }
+
+  // 表格高度由 height="calc(100vh - Npx)" 显式控制，这里只防止被 flex 压缩
+  .el-table {
+    flex-shrink: 0;
+  }
+
+  // 分页条与工具栏不参与伸缩，保证表格吃掉剩余高度
+  .table-toolbar,
+  .pagination-wrapper {
+    flex-shrink: 0;
+  }
 }
 
 .page-card {
@@ -51,6 +104,22 @@ a {
   margin-bottom: 12px;
 }
 
+/* 工具栏左侧按钮组：批量操作按钮较多，宽度不够时换行而不是溢出 */
+.toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+
+  .el-button + .el-button {
+    margin-left: 0;
+  }
+
+  .el-divider--vertical {
+    margin: 0 4px;
+  }
+}
+
 .pagination-wrapper {
   display: flex;
   justify-content: flex-end;
@@ -74,6 +143,14 @@ a {
 
 .text-success {
   color: $success-color;
+}
+
+/**
+ * 弹窗 / 抽屉打开时，Element Plus 只给 body 加 el-popup-parent--hidden 并锁住 body 滚动；
+ * 本项目的实际滚动容器是 .layout__content，不额外处理时弹窗背后仍能拖动滚动条。
+ */
+body.el-popup-parent--hidden .layout__content {
+  overflow-y: hidden;
 }
 
 // ---------------------------- 路由过渡动画 ----------------------------
