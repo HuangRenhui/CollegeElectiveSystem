@@ -6,13 +6,15 @@
 --   适用于已有表结构、只想补充演示数据的场景。
 --
 -- 【使用前提】
---   数据库中已存在本系统的 14 张表（应用启动时会自动创建），
+--   数据库中已存在本系统的 22 张表（应用启动时会自动创建），
 --   且已执行 data.sql 导入基础数据（院系、专业、用户、课程等）。
 --
 -- 【使用方式】
+--   ⚠️ 必须在**项目根目录**（本文件上一级目录）执行，
+--      下面的 SOURCE 路径是相对项目根目录写的：
 --   mysql -uroot -p <目标库> < scripts/init-demo-data.sql
 --
---   或在项目根目录执行：
+--   示例：
 --   mysql -uroot -p college_elective < scripts/init-demo-data.sql
 --
 -- 【说明】
@@ -20,4 +22,8 @@
 --   本脚本可重复执行，会在导入前清理已有的课程评价、选课记录、成绩与操作日志。
 -- =====================================================================
 
-SOURCE ../backend/src/main/resources/db/demo-data.sql;
+SOURCE backend/src/main/resources/db/demo-data.sql;
+
+-- 增量演示数据：为「当前学期」补充成绩与教学评价。
+-- 不引入本脚本，演示数据说明中的「当前学期成绩 / 教学评价」默认视图会是空的。
+SOURCE scripts/seed-extra-demo.sql;

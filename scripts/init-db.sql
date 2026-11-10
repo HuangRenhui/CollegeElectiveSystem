@@ -6,16 +6,18 @@
 --   执行完成后启动应用即可看到完整业务数据。
 --
 -- 【使用方式】
---   在项目根目录执行：
+--   ⚠️ 必须在**项目根目录**（本文件上一级目录）执行，
+--      下面的 SOURCE 路径是相对项目根目录写的：
 --     mysql -uroot -p < scripts/init-db.sql
 --
 --   若数据库需要密码：
 --     mysql -uroot -p你的密码 < scripts/init-db.sql
 --
 -- 【执行内容】
---   1. schema.sql     建库建表（⚠️ 会清空本系统 14 张表的既有数据）
+--   1. schema.sql     建库建表（⚠️ 会清空本系统 22 张表的既有数据）
 --   2. data.sql       基础数据（院系、专业、用户、课程、教室、学期、公告）
---   3. demo-data.sql  演示数据（选课记录、成绩、课程评价、操作日志）
+--   3. demo-data.sql  演示数据（5 个学期 / 38 门课程 / 344 条选课 / 298 条成绩 / 159 条评价）
+--   4. seed-extra-demo.sql  增量演示数据（为当前学期补成绩与评价）
 --
 -- 【演示账号】密码统一为 123456
 --   管理员  admin
@@ -30,10 +32,10 @@
 --     演示数据需手动补充（见 docs/演示数据说明.md）。
 -- =====================================================================
 
-SOURCE ../backend/src/main/resources/db/schema.sql;
-SOURCE ../backend/src/main/resources/db/data.sql;
-SOURCE ../backend/src/main/resources/db/demo-data.sql;
+SOURCE backend/src/main/resources/db/schema.sql;
+SOURCE backend/src/main/resources/db/data.sql;
+SOURCE backend/src/main/resources/db/demo-data.sql;
 -- 增量演示数据：为「当前学期」补充成绩与教学评价，并给教师 6/7/8 补当前学期课程。
 -- 说明：三个评价页面默认只筛当前学期，而 demo-data.sql 的评价都在历史学期，
 --       不引入本脚本会导致评价相关页面默认视图为空。脚本可重复执行。
-SOURCE seed-extra-demo.sql;
+SOURCE scripts/seed-extra-demo.sql;

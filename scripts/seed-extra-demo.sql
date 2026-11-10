@@ -1,5 +1,5 @@
 -- =====================================================================
--- 高校选修课管理系统 - 增量演示数据（教师课程 / 成绩 / 教学评价）
+-- 高校选修课管理系统 - 增量演示数据（教师课程 / 成绩 / 教学评价 / 站内信 / 志愿）
 --
 -- 【为什么需要这个脚本】
 --   学生、教师、管理员三个「教学评价」页面默认只查「当前学期」，而
@@ -7,16 +7,25 @@
 --   另外教师 6/7/8 在当前学期没有任何课程。
 --   本脚本为当前学期补上「已修完选课 + 已发布成绩 + 已公开评价」，
 --   并为教师 6/7/8 各加一门当前学期课程，使各页面默认视图都有数据。
+--   同时补「站内信」（师生消息中心）与少量「学生志愿」（志愿填报 / 填报热度），
+--   避免登录后消息中心、志愿页出现空白。
 --
 -- 【依赖】需先导入 data.sql 与 demo-data.sql（学期 / 学生 / 教师 / 院系等基础数据）
 --
 -- 【执行方式】
 --   mysql -uroot -p college_elective < scripts/seed-extra-demo.sql
 --   （已由 init-db.sql 在末尾通过 SOURCE 引入，重跑初始化不会丢这批数据）
+--   ⚠️ 目标库以 application-dev.yml / application-prod.yml 的 datasource.url 为准，
+--      不一定是 college_elective；库名写错会写进应用不读的库，页面仍然没数据。
 --
 -- 【幂等性】所有 INSERT 均带 NOT EXISTS 守卫，可重复执行，不会产生重复数据。
 --
--- 【不影响】不修改 course.selected_count，选课余量与 Redis 缓存不受影响。
+-- 【名额口径】不改变课程余量：后端与定时任务只把 status=1（已选课）计入
+--   course.selected_count，本脚本补的 status=2（已修完）不占名额；
+--   末尾仍会按同一口径兜底校正计数，消除人工改库造成的偏差。
+--
+-- 【数据自洽】「已公开评价」必须建立在「成绩已发布」之上，脚本末尾会把
+--   「成绩仍为草稿但评价已公开」的记录统一改为已发布，详见第 4.1 节。
 -- =====================================================================
 
 SET NAMES utf8mb4;
@@ -46,13 +55,14 @@ SELECT c.id, @sem, 2, 4, 7, 8, 1, 16, 'ALL' FROM course c
 WHERE c.course_code = 'GE7002' AND c.semester_id = @sem
   AND NOT EXISTS (SELECT 1 FROM course_schedule cs WHERE cs.course_id = c.id AND cs.semester_id = @sem);
 
--- GE7003 体育与健康（教师ID=8）
+-- GE7003 体育与健康（教师ID=8）：容量 150，需用 200 座的 C101（id=6），
+-- 教室 3（A201，80 座）装不下，且 C101 周五 9-10 空闲
 INSERT INTO course (course_code, course_name, semester_id, dept_id, teacher_id, credit, hours, course_type, exam_type, max_capacity, selected_count, textbook, introduce, selectable, status, version)
 SELECT 'GE7003', '体育与健康', @sem, 5, 8, '1.0', 16, 'PUBLIC', 'CHECK', 150, 0, '体育与健康配套教材', '体育与健康，注重理论联系实际，适合各专业学生选修。', 1, 1, 0
 WHERE NOT EXISTS (SELECT 1 FROM course WHERE course_code = 'GE7003' AND semester_id = @sem);
 
 INSERT INTO course_schedule (course_id, semester_id, classroom_id, day_of_week, start_section, end_section, start_week, end_week, week_type)
-SELECT c.id, @sem, 3, 5, 9, 10, 1, 16, 'ALL' FROM course c
+SELECT c.id, @sem, 6, 5, 9, 10, 1, 16, 'ALL' FROM course c
 WHERE c.course_code = 'GE7003' AND c.semester_id = @sem
   AND NOT EXISTS (SELECT 1 FROM course_schedule cs WHERE cs.course_id = c.id AND cs.semester_id = @sem);
 
@@ -3020,11 +3030,30 @@ WHERE st.stu_no = '2026010104' AND c.course_code = 'GE7003' AND cs.semester_id =
   AND NOT EXISTS (SELECT 1 FROM course_review r WHERE r.selection_id = cs.id);
 
 -- ---------------------------------------------------------------------
--- 5. 公告（补一条置顶已发布、一条草稿、一条已下架，便于演示状态筛选）
+-- 4.1 成绩与评价口径对齐
+--     「已公开评价」的前提是成绩已发布：把本学期仍为草稿（status=0）
+--     但已有公开评价（status=2）的成绩改为已发布，避免出现
+--     「成绩没发布却能评教」的矛盾数据。
+--     没有公开评价的草稿成绩保持原样，仍可用于演示教师端「草稿成绩」。
+--     可重复执行：只有矛盾的记录会被改写，第二次执行不再命中。
 -- ---------------------------------------------------------------------
--- 2026-2027学年第一学期期末考试安排（status=1）
+UPDATE course_grade g
+JOIN course_review r ON r.selection_id = g.selection_id AND r.status = 2
+SET g.status = 1,
+    g.publish_time = IFNULL(g.publish_time, g.input_time)
+WHERE g.semester_id = @sem
+  AND g.status = 0
+  AND g.deleted = 0;
+
+-- ---------------------------------------------------------------------
+-- 5. 公告（补一条教师专属置顶、一条草稿、一条已下架，便于演示状态筛选）
+--    置顶口径：同一角色可见的置顶最多 1 条。data.sql 已有「选课通知」
+--    （STUDENT 置顶），因此这里的置顶必须挂在 TEACHER 上，
+--    否则学生会同时看到两条置顶（ALL 与 STUDENT 的可见范围相交）。
+-- ---------------------------------------------------------------------
+-- 2026-2027学年第一学期期末考试安排（status=1，教师专属置顶）
 INSERT INTO notice (title, content, notice_type, target_role, publisher_id, publisher, top_flag, view_count, status, publish_time)
-SELECT '2026-2027学年第一学期期末考试安排', '期末考试将于第 17-18 周进行，具体时间地点请关注后续通知。请同学们提前做好复习准备。', 'EXAM', 'ALL', (SELECT id FROM sys_user WHERE username = 'admin'), '系统管理员', 1, 23, 1, '2026-10-02 22:24:16'
+SELECT '2026-2027学年第一学期期末考试安排', '期末考试将于第 17-18 周进行，请各位老师提前做好命题、监考安排与成绩录入准备。', 'EXAM', 'TEACHER', (SELECT id FROM sys_user WHERE username = 'admin'), '系统管理员', 1, 23, 1, '2026-10-02 22:24:16'
 WHERE NOT EXISTS (SELECT 1 FROM notice WHERE title = '2026-2027学年第一学期期末考试安排');
 
 -- 关于开展本学期学生评教工作的通知（草稿）（status=0）
@@ -3061,30 +3090,242 @@ SELECT 1, 'admin', '成绩管理', '录入课程成绩', 'POST', '/api/teacher/g
 WHERE NOT EXISTS (SELECT 1 FROM sys_log WHERE module = '成绩管理' AND operation = '录入课程成绩' AND request_uri = '/api/teacher/grades/input');
 
 INSERT INTO sys_log (user_id, username, module, operation, method, request_uri, ip, cost_time, success, create_time)
-SELECT 1, 'admin', '选课', '学生提交选课', 'POST', '/api/student/courses/2/select', '192.168.2.10', 23, 1, '2026-10-02 07:24:16'
-WHERE NOT EXISTS (SELECT 1 FROM sys_log WHERE module = '选课' AND operation = '学生提交选课' AND request_uri = '/api/student/courses/2/select');
+SELECT 1, 'admin', '选课', '学生提交志愿', 'POST', '/api/student/lottery/wishes', '192.168.2.10', 23, 1, '2026-10-02 07:24:16'
+WHERE NOT EXISTS (SELECT 1 FROM sys_log WHERE module = '选课' AND operation = '学生提交志愿' AND request_uri = '/api/student/lottery/wishes');
 
 INSERT INTO sys_log (user_id, username, module, operation, method, request_uri, ip, cost_time, success, create_time)
 SELECT 1, 'admin', '选课', '学生退选', 'POST', '/api/student/selections/9/drop', '192.168.2.10', 31, 1, '2026-10-02 01:24:16'
 WHERE NOT EXISTS (SELECT 1 FROM sys_log WHERE module = '选课' AND operation = '学生退选' AND request_uri = '/api/student/selections/9/drop');
 
 -- ---------------------------------------------------------------------
--- 7. 重算学生已获学分（按「已修完且及格」的课程学分汇总，可重复执行）
+-- 7. 重算学生已获学分（可重复执行）
+--    口径：全部学期中「已修完(status=2) 且及格(score>=60)」的课程学分之和，
+--    与前端「已获学分」展示口径一致。
+--    注意：这会覆盖 demo-data.sql 为 2023 级手写的初始值（96.0 / 92.5 等），
+--    换成与真实选课记录吻合的结果；只写回与现有值不一致的行，
+--    避免无谓刷新 update_time。
 -- ---------------------------------------------------------------------
-UPDATE student s SET s.total_credit = (
-  SELECT IFNULL(SUM(CASE WHEN cs.score >= 60 THEN c.credit ELSE 0 END), 0)
-  FROM course_selection cs JOIN course c ON c.id = cs.course_id
-  WHERE cs.student_id = s.id AND cs.status = 2 AND cs.deleted = 0 AND c.deleted = 0
-);
+UPDATE student s
+LEFT JOIN (
+  SELECT cs.student_id AS sid,
+         IFNULL(SUM(CASE WHEN cs.score >= 60 THEN c.credit ELSE 0 END), 0) AS credit
+  FROM course_selection cs
+  JOIN course c ON c.id = cs.course_id AND c.deleted = 0
+  WHERE cs.status = 2 AND cs.deleted = 0
+  GROUP BY cs.student_id
+) t ON t.sid = s.id
+SET s.total_credit = IFNULL(t.credit, 0)
+WHERE s.total_credit IS NULL
+   OR s.total_credit <> IFNULL(t.credit, 0);
 
 -- ---------------------------------------------------------------------
--- 8. 执行结果自检
+-- 8. 校正课程已选人数（口径与后端 syncSelectionCount 一致）
+--    后端只把 status=1（已选课）计入 course.selected_count，
+--    status=2（已修完）不占本学期名额，因此本脚本补的「已修完」记录
+--    不会改变课程余量；教师端名单展示全部状态，余量只统计在读，
+--    两者口径不同但互不矛盾。
+--    这里按同一口径兜底校正，只写回不一致的课程，重复执行无副作用。
+-- ---------------------------------------------------------------------
+UPDATE course c
+SET c.selected_count = (
+  SELECT COUNT(*) FROM course_selection cs
+  WHERE cs.course_id = c.id AND cs.status = 1 AND cs.deleted = 0
+)
+WHERE c.deleted = 0
+  AND c.status = 1
+  AND c.selected_count <> (
+    SELECT COUNT(*) FROM course_selection cs
+    WHERE cs.course_id = c.id AND cs.status = 1 AND cs.deleted = 0
+  );
+
+-- ---------------------------------------------------------------------
+-- 9. 站内消息（消息中心）
+--    接收人口径是 sys_user.id（后端 SecurityUtils.getUserId() 同口径），
+--    不是 student.id / teacher.id。
+--    教师每人 3 条（含 1 条未读催办），教师 1 张明远额外 3 条业务消息；
+--    学生每人 2 条（含 1 条未读），演示账号额外补成绩/评价消息；
+--    管理员 3 条。幂等：按「接收人 + 标题」判重。
+-- ---------------------------------------------------------------------
+-- 9.1 教师通用消息
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '2026-2027学年第一学期教学任务已下达',
+       '请登录教师工作台核对本学期授课任务、课表与选课名单，如有异议请于 9 月 5 日前反馈教务处。',
+       NULL, NULL, 1, '2026-09-02 10:00:00', '2026-09-01 09:00:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id AND t.deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM message_notice m
+                  WHERE m.receiver_id = u.id AND m.title = '2026-2027学年第一学期教学任务已下达' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'GRADE', '本学期成绩录入与发布时间安排',
+       '成绩录入窗口为第 17-18 周，请在各课程考核结束后一周内完成录入并提交审核，发布后学生即可查询。',
+       NULL, NULL, 1, '2026-09-10 10:00:00', '2026-09-10 09:30:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id AND t.deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM message_notice m
+                  WHERE m.receiver_id = u.id AND m.title = '本学期成绩录入与发布时间安排' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '期中教学检查材料待提交',
+       '请于第 10 周周五前提交本学期期中教学检查材料（教学进度表、作业批改抽样、学情分析），逾期将影响教学考核。',
+       NULL, NULL, 0, NULL, '2026-11-02 08:30:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id AND t.deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM message_notice m
+                  WHERE m.receiver_id = u.id AND m.title = '期中教学检查材料待提交' AND m.deleted = 0);
+
+-- 9.2 教师 1（张明远）的业务消息
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'GRADE', '《Python程序设计基础》成绩已发布',
+       '课程成绩已审核通过并发布，学生可自助查询；如需更正请在成绩录入页提交变更申请。',
+       1, 'COURSE', 0, NULL, '2026-10-28 16:20:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id
+WHERE t.id = 1 AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '《Python程序设计基础》成绩已发布' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'REVIEW', '《人工智能导论》收到新的教学评价',
+       '本周新增 3 条教学评价，平均 4.6 分。可在「教学评价」页查看分维度得分与学生建议。',
+       3, 'COURSE', 0, NULL, '2026-11-03 09:15:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id
+WHERE t.id = 1 AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '《人工智能导论》收到新的教学评价' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SELECTION', '《数据结构与算法》选课人数已达开课要求',
+       '当前已选 45 人，达到最低开课人数，课程正常开出；可在「我的授课」查看学生名单。',
+       2, 'COURSE', 1, '2026-09-20 14:30:00', '2026-09-20 14:00:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id
+WHERE t.id = 1 AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '《数据结构与算法》选课人数已达开课要求' AND m.deleted = 0);
+
+-- 9.3 教师 6/7/8：新增公共选修课的排课通知
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '本学期新增公共选修课已完成排课',
+       '您本学期新增的公共选修课已排定时间与教室，请核对课表并确认教学大纲，第 3 周开始上课。',
+       NULL, NULL, 0, NULL, '2026-09-05 11:00:00'
+FROM sys_user u JOIN teacher t ON t.user_id = u.id
+WHERE t.id IN (6, 7, 8) AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '本学期新增公共选修课已完成排课' AND m.deleted = 0);
+
+-- 9.4 学生通用消息
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '2026-2027学年第一学期期末考试安排已发布',
+       '期末考试安排已发布，请在「我的课表」核对考试时间与地点，迟到 15 分钟不得入场。',
+       NULL, NULL, 0, NULL, '2026-11-01 09:00:00'
+FROM sys_user u JOIN student st ON st.user_id = u.id AND st.deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM message_notice m
+                  WHERE m.receiver_id = u.id AND m.title = '2026-2027学年第一学期期末考试安排已发布' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '关于开展本学期学生评教工作的通知',
+       '评教通道已开放，请对本学期已结课课程完成评价；评价结果仅用于教学改进，不对任课教师公开学生身份。',
+       NULL, NULL, 1, '2026-10-08 16:00:00', '2026-10-08 15:00:00'
+FROM sys_user u JOIN student st ON st.user_id = u.id AND st.deleted = 0
+WHERE NOT EXISTS (SELECT 1 FROM message_notice m
+                  WHERE m.receiver_id = u.id AND m.title = '关于开展本学期学生评教工作的通知' AND m.deleted = 0);
+
+-- 9.5 演示学生的成绩/评价消息
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'GRADE', '《人工智能导论》成绩已发布',
+       '课程成绩已发布，可在「我的成绩」查看；如对成绩有异议，请在发布后 5 个工作日内向开课学院提出复核。',
+       3, 'COURSE', 0, NULL, '2026-10-20 10:30:00'
+FROM sys_user u JOIN student st ON st.user_id = u.id
+WHERE st.stu_no = '2026010101' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '《人工智能导论》成绩已发布' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'REVIEW', '你提交的教学评价已公开',
+       '你在《人工智能导论》提交的教学评价已审核通过并计入课程评价统计，感谢参与教学改进。',
+       3, 'COURSE', 1, '2026-10-22 09:00:00', '2026-10-21 18:40:00'
+FROM sys_user u JOIN student st ON st.user_id = u.id
+WHERE st.stu_no = '2026010101' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '你提交的教学评价已公开' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'GRADE', '《音乐鉴赏》成绩已发布',
+       '课程成绩已发布，可在「我的成绩」查看本学期已发布课程的成绩与绩点。',
+       10, 'COURSE', 0, NULL, '2026-10-18 15:10:00'
+FROM sys_user u JOIN student st ON st.user_id = u.id
+WHERE st.stu_no = '2023010101' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '《音乐鉴赏》成绩已发布' AND m.deleted = 0);
+
+-- 9.6 管理员消息
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SELECTION', '第一轮志愿填报进行中',
+       '2026-2027学年第一学期 R1 志愿填报已开启，可在「抽签管理」查看填报进度与课程热度。',
+       NULL, NULL, 0, NULL, '2026-10-01 08:00:00'
+FROM sys_user u WHERE u.username = 'admin' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '第一轮志愿填报进行中' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'REVIEW', '有教学评价待审核',
+       '当前有 5 条教学评价处于待审核状态，请前往「评价管理」处理，避免影响评教进度。',
+       NULL, NULL, 0, NULL, '2026-11-03 17:30:00'
+FROM sys_user u WHERE u.username = 'admin' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '有教学评价待审核' AND m.deleted = 0);
+
+INSERT INTO message_notice (receiver_id, msg_type, title, content, biz_id, biz_type, read_flag, read_time, create_time)
+SELECT u.id, 'SYSTEM', '数据库自动备份完成',
+       '凌晨自动备份已完成，备份文件保留 14 天；如需长期归档请在运维端导出。',
+       NULL, NULL, 1, '2026-11-02 02:10:00', '2026-11-02 02:00:00'
+FROM sys_user u WHERE u.username = 'admin' AND NOT EXISTS (SELECT 1 FROM message_notice m
+      WHERE m.receiver_id = u.id AND m.title = '数据库自动备份完成' AND m.deleted = 0);
+
+-- ---------------------------------------------------------------------
+-- 10. 学生志愿（当前学期 R1 填报）
+--     当前学期处于 R1_COLLECTING，给 4 名演示学生补少量志愿，让
+--     「志愿填报」「填报热度」「抽签数据核对」页面都有内容。
+--     取值约束：只填该生本学期「未选课、未修完」的课程；点数合计远低于
+--     配置上限（maxWishes=8、pointsBudget=100）；与已选课程不撞时间。
+--     幂等：唯一键 (student_id, course_id, semester_id, round_no)。
+-- ---------------------------------------------------------------------
+INSERT INTO course_wish (semester_id, student_id, course_id, round_no, priority, points, accept_adjust, create_time)
+SELECT @sem, st.id, c.id, 1, 1, 30, 1, '2026-10-01 09:12:00'
+FROM student st JOIN course c
+WHERE st.stu_no = '2026010101' AND c.course_code = 'GE1002' AND c.semester_id = @sem
+  AND NOT EXISTS (SELECT 1 FROM course_wish w
+                  WHERE w.student_id = st.id AND w.course_id = c.id AND w.semester_id = @sem AND w.round_no = 1);
+
+INSERT INTO course_wish (semester_id, student_id, course_id, round_no, priority, points, accept_adjust, create_time)
+SELECT @sem, st.id, c.id, 1, 2, 20, 1, '2026-10-01 09:13:00'
+FROM student st JOIN course c
+WHERE st.stu_no = '2026010101' AND c.course_code = 'GE3002' AND c.semester_id = @sem
+  AND NOT EXISTS (SELECT 1 FROM course_wish w
+                  WHERE w.student_id = st.id AND w.course_id = c.id AND w.semester_id = @sem AND w.round_no = 1);
+
+INSERT INTO course_wish (semester_id, student_id, course_id, round_no, priority, points, accept_adjust, create_time)
+SELECT @sem, st.id, c.id, 1, 1, 25, 1, '2026-10-01 14:05:00'
+FROM student st JOIN course c
+WHERE st.stu_no = '2026010102' AND c.course_code = 'GE1001' AND c.semester_id = @sem
+  AND NOT EXISTS (SELECT 1 FROM course_wish w
+                  WHERE w.student_id = st.id AND w.course_id = c.id AND w.semester_id = @sem AND w.round_no = 1);
+
+INSERT INTO course_wish (semester_id, student_id, course_id, round_no, priority, points, accept_adjust, create_time)
+SELECT @sem, st.id, c.id, 1, 1, 20, 1, '2026-10-02 10:40:00'
+FROM student st JOIN course c
+WHERE st.stu_no = '2026030101' AND c.course_code = 'GE3002' AND c.semester_id = @sem
+  AND NOT EXISTS (SELECT 1 FROM course_wish w
+                  WHERE w.student_id = st.id AND w.course_id = c.id AND w.semester_id = @sem AND w.round_no = 1);
+
+INSERT INTO course_wish (semester_id, student_id, course_id, round_no, priority, points, accept_adjust, create_time)
+SELECT @sem, st.id, c.id, 1, 1, 20, 1, '2026-10-02 16:20:00'
+FROM student st JOIN course c
+WHERE st.stu_no = '2023010101' AND c.course_code = 'GE5001' AND c.semester_id = @sem
+  AND NOT EXISTS (SELECT 1 FROM course_wish w
+                  WHERE w.student_id = st.id AND w.course_id = c.id AND w.semester_id = @sem AND w.round_no = 1);
+
+-- ---------------------------------------------------------------------
+-- 11. 执行结果自检
 -- ---------------------------------------------------------------------
 SELECT '当前学期课程数' AS 项目, COUNT(*) AS 数量 FROM course WHERE semester_id = @sem AND deleted = 0
 UNION ALL SELECT '当前学期已修完选课', COUNT(*) FROM course_selection WHERE semester_id = @sem AND status = 2 AND deleted = 0
 UNION ALL SELECT '当前学期已发布成绩', COUNT(*) FROM course_grade WHERE semester_id = @sem AND status = 1 AND deleted = 0
 UNION ALL SELECT '当前学期课程评价', COUNT(*) FROM course_review WHERE semester_id = @sem
 UNION ALL SELECT '全库待评价记录', COUNT(*) FROM course_selection cs LEFT JOIN course_review r ON r.selection_id = cs.id WHERE cs.status = 2 AND r.id IS NULL
-UNION ALL SELECT '没有任何课程的教师', COUNT(*) FROM teacher t WHERE NOT EXISTS (SELECT 1 FROM course c WHERE c.teacher_id = t.id AND c.deleted = 0);
+UNION ALL SELECT '没有任何课程的教师', COUNT(*) FROM teacher t WHERE NOT EXISTS (SELECT 1 FROM course c WHERE c.teacher_id = t.id AND c.deleted = 0)
+UNION ALL SELECT '站内消息总数', COUNT(*) FROM message_notice WHERE deleted = 0
+UNION ALL SELECT '教师站内消息数', COUNT(*) FROM message_notice m JOIN teacher t ON t.user_id = m.receiver_id WHERE m.deleted = 0 AND t.deleted = 0
+UNION ALL SELECT '当前学期志愿记录', COUNT(*) FROM course_wish WHERE semester_id = @sem AND deleted = 0
+-- 下面两项正常应为 0，非 0 说明 4.1 / 8 节的口径校正没生效
+UNION ALL SELECT '草稿成绩却有公开评价', COUNT(*) FROM course_grade g JOIN course_review r ON r.selection_id = g.selection_id AND r.status = 2 WHERE g.semester_id = @sem AND g.status = 0 AND g.deleted = 0
+UNION ALL SELECT '余量与记录数不一致的课程', COUNT(*) FROM course c WHERE c.deleted = 0 AND c.status = 1 AND c.selected_count <> (SELECT COUNT(*) FROM course_selection cs WHERE cs.course_id = c.id AND cs.status = 1 AND cs.deleted = 0);
 
--- 执行完成后，建议在管理端点击「课程管理 → 重建选课缓存」，让 Redis 余量与库内一致。
+-- 执行完成后，可在管理端「课程管理 → 重算选课人数」再校一次余量（本脚本第 8 节已按同一口径处理）。
