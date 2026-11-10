@@ -1,9 +1,11 @@
 # CollegeElectiveSystem · College Elective Course Management System
 
 > A college elective course management system built with **Spring Boot 3 + Vue 3 + Redis**.
-> It supports student course enrollment/withdrawal, teacher course & grade management, and
-> administrative academic affairs management. **Redis + Lua scripts** are used for high-concurrency
-> course selection to prevent over-enrollment, with automatic class-time conflict detection.
+> It supports student wish submission & lottery-based enrolment, teacher course & grade management,
+> and administrative academic affairs management, with automatic class-time conflict detection.
+>
+> **Enrolment is "wish + unified draw"**: students submit ranked wishes with a point budget,
+> seats are allocated once after the deadline, and R1 results can be dropped before R2 locks.
 
 [![Java](https://img.shields.io/badge/Java-21-orange)](https://openjdk.org/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen)](https://spring.io/projects/spring-boot)
@@ -38,108 +40,188 @@
 
 ## Introduction
 
-The system serves three roles — **Student / Teacher / Admin** — covering course enrollment,
-scheduling, grading, course evaluation, notices and academic statistics. It focuses on solving the
-**over-enrollment problem caused by high-concurrency course grabbing**, and provides
-**automatic class-time conflict detection**.
+The system serves three roles — **Student / Teacher / Admin** — covering course enrolment,
+scheduling, grading, course evaluation, notices and academic statistics.
+Seats are allocated by a single draw after the wish window closes, which keeps the result
+independent of network speed; class-time conflicts are detected automatically.
 
 | Role | Capabilities |
 | --- | --- |
-| **STUDENT** | Browse courses, enroll / withdraw, view personal timetable, view grades & GPA, submit course evaluations, read notices |
-| **TEACHER** | View teaching courses, view student rosters, input / publish / revoke grades, view teaching timetable, view evaluations of own courses, read notices |
-| **ADMIN** | Course & schedule management, student/teacher management, departments/majors/classrooms, semesters & selection windows, notices, operation logs, selection switch & cache preloading, evaluation moderation & statistics |
+| **STUDENT** | Submit wishes and view draw results, view / drop own selections, view personal timetable, view grades & GPA, submit course evaluations, read notices |
+| **TEACHER** | View teaching courses, view student rosters, input / publish / revoke / correct grades, view teaching timetable, view evaluations of own courses, read notices |
+| **ADMIN** | Course & schedule management, student/teacher management, departments/majors/classrooms, semesters & wish windows, notices, operation logs, enrollment switch & count recount, lottery phase console & batch report, evaluation moderation & statistics |
 
 ---
 
 ## Screenshots
 
-> All images below are **actual runtime screenshots** (connected to a real database and Redis), not mockups.
-
 ### Demos
 
-**Enrollment Center** — course list, remaining quota and selection-window validation:
+**Student · Wish submission** — browse courses, reorder wishes and allocate points, with a live summary on the right:
 
-![Enrollment Center](./docs/images/00-selection-flow.gif)
+![Wish submission](./docs/images/00-wishes-flow.gif)
 
-**Timetable** — weekly schedule rendering; click a course card to view details:
+**Admin · Lottery report** — open a round's batch from the console to inspect its seed, per-course seats and per-wish outcome:
+
+![Lottery report](./docs/images/00-lottery-report.gif)
+
+**Student · Timetable** — weekly schedule rendering; click a course card to view details:
 
 ![Timetable](./docs/images/00-timetable-detail.gif)
 
-**Admin Dashboard** — charts and live statistics:
+**Admin · Dashboard** — statistics, charts and the enrolment switch:
 
 ![Admin Dashboard](./docs/images/00-admin-dashboard.gif)
 
-### Pages
+### Student
 
-**Login**
+**Wish submission** — submit wishes (priority + points) during the window; courses that violate hard
+constraints (time conflict, credit cap) are greyed out with a reason, soft conflicts only warn.
+The right-hand panel keeps a live summary of points and wish count:
+
+![Student wish submission](./docs/images/02-student-wishes.png)
+
+**Lottery result** — hit count, the reproducible random seed, per-wish ranking and miss reasons.
+Results stay reviewable by semester and round (including after the round is closed);
+R1 results can be dropped, R2 results are final:
+
+![Student lottery result](./docs/images/03-student-result.png)
+
+<details>
+<summary>More student screenshots (selections, timetable, grades, evaluations)</summary>
+
+**My selections** — filter by semester / status, credit total of the current filter and the drop action:
+
+![My selections](./docs/images/04-student-selections.png)
+
+**My timetable** — 9 periods × 7 days grid with weeks, period times and classroom:
+
+![Student timetable](./docs/images/05-student-timetable.png)
+
+**My grades** — total credits / earned credits / average score / GPA plus the grade list:
+
+![Student grades](./docs/images/06-student-grades.png)
+
+**Course evaluation** — pending and submitted tabs, four-dimension star ratings, quick tags and anonymous submission:
+
+![Student evaluations](./docs/images/07-student-reviews.png)
+
+</details>
+
+### Teacher
+
+**My courses** — courses of the selected semester with enrolment progress, plus direct entries to the roster and grade input:
+
+![Teacher courses](./docs/images/08-teacher-workbench.png)
+
+**Teaching timetable** — all of the teacher's courses laid out by period, so conflicts are obvious:
+
+![Teaching timetable](./docs/images/09-teacher-timetable.png)
+
+**Grade input** — the total score is `usual × 30% + exam × 70%`; batch fill, pagination, status filters with
+published / draft counters, save as draft, publish or revoke for the whole class, and **per-student correction**
+(reason required, before/after values fully logged, other students untouched); plus an export → edit in Excel →
+import round trip (import only refills the page; saving is a separate step):
+
+![Grade input](./docs/images/10-teacher-grades.png)
+
+<details>
+<summary>More teacher screenshots (evaluations)</summary>
+
+**Course evaluation** — average score, four dimension scores and the number of respondents per course:
+
+![Teacher evaluations](./docs/images/11-teacher-reviews.png)
+
+</details>
+
+### Admin
+
+**Dashboard** — student / teacher / course / enrolment / department statistics, department and grade
+distribution charts, top-10 hot courses, plus the enrolment switch and wish-window shortcuts:
+
+![Admin Dashboard](./docs/images/12-admin-dashboard.png)
+
+**Lottery management** — phase console (R1 wish → draw → publish → R2 → close), batch list and the batch seed / seat report:
+
+![Lottery management](./docs/images/14-admin-lottery.png)
+
+**Semester & enrolment settings** — term dates, wish window, evaluation window and "set as current":
+
+![Semester management](./docs/images/13-admin-semesters.png)
+
+<details>
+<summary>More admin screenshots (courses, students, teachers, evaluations, notices, base info, logs, login locks)</summary>
+
+**Course management** — CRUD, scheduling, batch import/export and "recount enrolled students":
+
+![Course management](./docs/images/15-admin-courses.png)
+
+**Student management** — profiles, batch import / enable / disable / reset password, plus admin-assisted enrolment and drop:
+
+![Student management](./docs/images/16-admin-students.png)
+
+**Teacher management** — teacher profiles, batch import, password reset and account status:
+
+![Teacher management](./docs/images/17-admin-teachers.png)
+
+**Evaluation management** — totals / public / hidden / average score / response-rate stats with publish, hide, delete and batch actions:
+
+![Evaluation management](./docs/images/18-admin-reviews.png)
+
+**Notice management** — pin to top, target role (student / teacher), publish / take down and batch actions:
+
+![Notice management](./docs/images/19-admin-notices.png)
+
+**Base info** — department, major and classroom dictionaries with batch import:
+
+![Base info](./docs/images/20-admin-baseinfo.png)
+
+**Operation logs** — annotation-driven audit: operator, duration, request parameters and stack traces:
+
+![Operation logs](./docs/images/21-admin-logs.png)
+
+**Login locks** — per-account and per-IP failure counters with remaining time and one-click unlock:
+
+![Login locks](./docs/images/22-admin-login-locks.png)
+
+</details>
+
+### Common pages
+
+**Login** — username / password login; repeated failures trigger a temporary lock:
 
 ![Login](./docs/images/01-login.png)
 
-**Admin · Dashboard**
+**Public notices** — the notice center for students and teachers, with unread marks, "unread only" and "mark all read":
 
-![Admin Dashboard](./docs/images/02-admin-dashboard.png)
+![Public notices](./docs/images/23-common-notices.png)
 
-**Admin · Semester & Enrollment Settings**
+**Message center** — internal notices for announcements, grade publishing and evaluation moderation, filtered by all / unread / read:
 
-![Semester Management](./docs/images/03-admin-semesters.png)
+![Message center](./docs/images/24-common-messages.png)
 
-**Admin · Course Management**
-
-![Course Management](./docs/images/04-admin-courses.png)
-
-**Admin · Evaluation Management**
-
-![Evaluation Management](./docs/images/05-admin-reviews.png)
-
-**Admin · Operation Logs**
-
-![Operation Logs](./docs/images/06-admin-logs.png)
-
-**Student · Enrollment Center**
-
-![Enrollment Center](./docs/images/07-student-courses.png)
-
-**Student · Timetable**
-
-![Timetable](./docs/images/08-student-timetable.png)
-
-**Student · Grades**
-
-![Grades](./docs/images/09-student-grades.png)
-
-**Teacher · My Courses**
-
-![Teacher Courses](./docs/images/11-teacher-workbench.png)
-
-<details>
-<summary>More screenshots (course evaluation)</summary>
-
-**Student · Evaluations**
-
-![Student Evaluations](./docs/images/10-student-reviews.png)
-
-**Teacher · Evaluation Analysis**
-
-![Teacher Evaluation Analysis](./docs/images/12-teacher-reviews.png)
-
-</details>
+> One more common page exists: "Profile" (profile maintenance and password change).
 
 ---
 
 ## Current Status
 
-The framework, infrastructure and all business modules are complete. Both the **enrollment** module
-(11 methods, including admin-assisted enrollment) and the **grade** module (6 methods, including input,
-publishing and revoking) are **fully implemented**. Their controllers inject services directly and are
-ready for integration testing.
+The framework, infrastructure and all business modules are complete. The **enrollment** module
+(8 result-maintenance methods, including admin-assisted enrollment) and the **grade** module
+(6 methods, including input, publishing and revoking) are **fully implemented**.
+Their controllers inject services directly and are ready for integration testing.
+
+Enrollment works as **wish submission + unified draw**: students submit wishes (order + points),
+the draw runs once after the deadline, and static adjustment covers zero-hit students.
+Seats are written once during the draw; remaining capacity is derived from the database.
 
 | Module | Status | Notes |
 | --- | --- | --- |
 | Auth & Profile | ✅ Ready | JWT login, authorization, password management |
-| Course Management | ✅ Ready | Course CRUD, scheduling, conflict checks, statistics, cache preload |
+| Course Management | ✅ Ready | Course CRUD, scheduling, conflict checks, statistics, selected-count recount |
 | Student / Teacher Management | ✅ Ready | Profile and account management, admin-assisted enrollment |
 | Base Info / Semester / Notice / Log | ✅ Ready | Full academic administration |
-| **Enrollment** | ✅ **Ready** | Enroll / withdraw (Redis Lua reservation + cache refill + DB rollback), course browsing, conflict pre-check, my selections, cache preload, count sync, admin-assisted enrollment |
+| **Wish + Lottery** | ✅ **Ready** | Wish submission (points budget + adjustment), server-side pre-check, popularity snapshot, two-round draw, public seed for re-computation, R1 drop / R2 lock, result review by semester/round (history read-only), admin phase console and batch report, my selections & drop, count recount |
 | **Grade** | ✅ **Ready** | Grade page, input sheet, report & GPA statistics, batch input, publishing and revoking |
 | **Course Evaluation** | ✅ **Ready** | Student submission, teacher view, admin moderation & statistics |
 | **Student Mini Program** | ✅ **Ready** | Evaluation, timetable and grade queries (native WeChat Mini Program) |
@@ -149,8 +231,14 @@ ready for integration testing.
 > [Implementation Notes § 4](./docs/功能实现说明.md#4-教学评价模块) and
 > [API Reference § 13-15](./docs/接口文档.md#13-教学评价).
 >
+> **Wish + lottery** is fully implemented (student wish page, result page, admin console).
+> See [Implementation Notes 2.7](./docs/功能实现说明.md#27-志愿--抽签模块lottery) and
+> [API Reference 20](./docs/接口文档.md#20-志愿填报与抽签). Lottery awards are written into
+> `course_selection`, so timetable, grades and teacher rosters need no changes.
+>
 > A **student WeChat Mini Program** (`miniprogram/`) is also provided, reusing the existing
 > backend APIs with no additional backend endpoints. See [Mini Program README](./miniprogram/README.md).
+> The mini program does not yet cover wish/lottery (web only).
 
 👉 **Business rules and acceptance checklist: [Implementation Notes](./docs/功能实现说明.md)**
 
@@ -158,10 +246,10 @@ ready for integration testing.
 
 ## Core Features
 
-- **High-concurrency safe enrollment** — Redis + Lua performs duplicate-check, capacity check, decrement and record insertion atomically; a failed DB write rolls the reservation back.
-- **Automatic time-conflict detection** — four-dimension overlap check (day of week + sections + weeks + odd/even week).
-- **Cache preloading & refill** — one-click cache preloading, plus `SETNX` lock + spin-wait refill when a capacity key is missing, avoiding a burst of "cache not ready" failures on the first enrollment day.
-- **Consistency fallback** — a job runs every 5 minutes, comparing DB counts, Redis capacity and the Redis selected-student set, and fixes any drift it finds.
+- **Wish + lottery** — wish submission is lock-free; after the deadline a single-writer draw runs on a database snapshot. Student-centric allocation, multiple wins per student, conflict/credit checks, static adjustment for zero-hit students, R1 drop / R2 final. Every batch stores its seed and per-wish outcome for independent re-computation.
+- **Zero contention on seats** — seats are written once during the draw; remaining capacity is derived as `max_capacity - selected_count`, so there is no concurrent decrement and no duplicate cache.
+- **Automatic time-conflict detection** — four-dimension overlap check (day of week + sections + weeks + odd/even week), shared by wish pre-check and admin-assisted enrollment.
+- **Consistency fallback** — a job runs every 5 minutes, recounting `course.selected_count` from `course_selection` and fixing any drift; admins can also trigger it manually.
 - **Credit limit control** — enforces a per-semester total credit cap.
 - **JWT stateless authentication** — tokens stored in a Redis whitelist for server-side revocation and sliding renewal.
 - **Login protection** — consecutive failure lockout, bcrypt password hashing, forced re-login after password change.
@@ -184,7 +272,7 @@ ready for integration testing.
 | Spring Security | 6.x | Authentication & authorization |
 | MyBatis-Plus | 3.5.7 | ORM, pagination, optimistic lock, logical delete |
 | MySQL | 8.0 | Business data storage |
-| Redis | 7.x | Atomic enrollment, cache, token whitelist |
+| Redis | 7.x | Token whitelist, draw lock, popularity snapshot |
 | JJWT | 0.12.6 | JWT issuing & parsing |
 | Knife4j | 4.5.0 | OpenAPI 3 documentation |
 | Hutool | 5.8.32 | Utility library |
@@ -272,6 +360,10 @@ Docker, Docker Compose, Nginx
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
+# First run: create .env from the template and fill in strong secrets
+#   MYSQL_ROOT_PASSWORD / REDIS_PASSWORD / JWT_SECRET (JWT_SECRET must be >= 32 bytes)
+cp .env.example .env
+
 docker compose up -d --build
 docker compose ps
 docker compose logs -f backend
@@ -357,7 +449,7 @@ CollegeElectiveSystem/
 │           ├── application*.yml   # Multi-environment config
 │           ├── logback-spring.xml
 │           ├── db/                # schema.sql / data.sql
-│           ├── lua/               # Enrollment Lua scripts
+│           ├── lua/               # Login-fail counter / safe lock release
 │           └── mapper/            # MyBatis XML
 ├── frontend/                                # Frontend project
 │   ├── Dockerfile
@@ -416,7 +508,7 @@ and enable *"Skip domain validation"* under local settings. The API base URL is 
 
 ## Database Design
 
-**17 tables** in total. See `backend/src/main/resources/db/schema.sql` for full DDL.
+**22 tables** in total. See `backend/src/main/resources/db/schema.sql` for full DDL.
 
 | Table | Description | Key Constraints |
 | --- | --- | --- |
@@ -429,7 +521,11 @@ and enable *"Skip domain validation"* under local settings. The API base URL is 
 | `classroom` | Classrooms | `room_no` unique |
 | `course` | Courses | `(course_code, semester_id)` unique, `version` optimistic lock |
 | `course_schedule` | Course schedules | index `(semester_id, day_of_week)` |
-| `course_selection` | Enrollment records | `(student_id, course_id, semester_id)` unique |
+| `course_selection` | Enrollment records (lottery / adjustment / admin-assisted) | `(student_id, course_id, semester_id)` unique; `lottery_round` / `drop_locked` mark lottery origin and no-drop |
+| `course_wish` | Lottery wishes (per-round draft) | `(student_id, course_id, semester_id, round_no)` unique; physically deleted |
+| `lottery_batch` | Draw batches (seed & stats) | `(semester_id, round_no, attempt_no)` unique; rerun/revert only changes status, history retained |
+| `lottery_batch_snapshot` | Draw input snapshot (courses/students/wishes) | one per batch, gzip + SHA-256, supports independent re-computation |
+| `lottery_result` | Per-wish hit/miss reasons | indexes `(batch_id, student_id)`, `(batch_id, course_id)` |
 | `course_grade` | Grades | `selection_id` unique |
 | `notice` | Notices | index `(status, publish_time)` |
 | `sys_log` | Operation logs | time-based archiving |
@@ -443,6 +539,11 @@ and enable *"Skip domain validation"* under local settings. The API base URL is 
 - **Logical delete** — all tables except `sys_log` and `course_review` use a `deleted` column
   handled by MyBatis-Plus.
 - **Optimistic lock** — `course.version` guards concurrent course updates.
+- **Lottery phase** — `semester.lottery_phase` (IDLE → R1_* → R2_* → CLOSED) alone decides
+  what students may do; `selection_mode` is kept only for schema compatibility (always `LOTTERY` here).
+- **Reproducible draw** — `lottery_batch.seed` is published to students; together with the wish
+  snapshot it allows independent re-computation. `lottery_result` stores each wish's outcome,
+  reason and rank.
 - **Grade formula** — `total_score = usual_score × 0.3 + exam_score × 0.7`, GPA on a 4.0 scale.
 - **Evaluation uniqueness** — `course_review.selection_id` is unique, so retaking a course
   produces an independent evaluation. Reviews are **physically deleted**, otherwise the
@@ -481,6 +582,8 @@ Use the **Authorize** button and paste the `token` returned by the login API to 
 | 13 | Student Evaluations | `/student/reviews/**`, `/student/courses/{id}/review-summary` | STUDENT |
 | 14 | Teacher Evaluations | `/teacher/reviews/**`, `/teacher/courses/{id}/reviews` | TEACHER |
 | 15 | Evaluation Admin | `/admin/reviews/**` | ADMIN |
+| 16 | Student Wish & Lottery | `/student/lottery/**` | STUDENT |
+| 17 | Lottery Admin | `/admin/lottery/**`, `/admin/semesters/{id}/lottery/**` | ADMIN |
 
 ### Unified Response
 
@@ -501,7 +604,7 @@ Use the **Authorize** button and paste the `token` returned by the login API to 
 | 401 | Unauthenticated / token expired |
 | 403 | Forbidden |
 | 2001-2009 | User & permission errors |
-| 3001-3012 | Course & enrollment errors |
+| 3001-3019 | Course, enrollment & lottery errors (3013 result locked, 3014 invalid phase, 3015 wish not found, 3016 limit exceeded, 3017 batch not found, 3018 semester archived, 3019 course already completed) |
 | 4001-4004 | Grade errors |
 | 5001-5005 | System & data errors |
 | 6001-6006 | Course evaluation errors (6006: evaluation window closed) |
@@ -511,51 +614,37 @@ Use the **Authorize** button and paste the `token` returned by the login API to 
 
 ## Concurrency Strategy
 
-### 1. Atomic Redis Reservation
+Enrollment works as **wish submission + unified draw**: students submit ranked wishes during the
+window, and seats are allocated once after the deadline, then published in two rounds.
 
-`backend/src/main/resources/lua/select_course.lua`:
-
-```lua
-local capacity = redis.call('GET', KEYS[1])
-if capacity == false then return 3 end                          -- cache not ready
-if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
-    return 1                                                     -- already selected
-end
-if tonumber(capacity) <= 0 then return 2 end                     -- full
-redis.call('DECR', KEYS[1])
-redis.call('SADD', KEYS[2], ARGV[1])
-return 0                                                         -- reserved
-```
-
-Because Redis executes Lua scripts single-threaded, the duplicate check, capacity check,
-decrement and record insertion become one atomic operation, eliminating over-enrollment.
-
-| Redis Key | Type | Purpose |
-| --- | --- | --- |
-| `elective:course:capacity:{courseId}` | String | Remaining capacity |
-| `elective:course:selected:{courseId}` | Set | Selected student IDs |
-| `elective:selection:switch` | String | Global selection switch |
-| `elective:auth:token:{userId}` | String | Token whitelist |
-
-### 2. Enrollment Flow
+### 1. One Enrollment Cycle
 
 ```
-① Check selection switch & time window
+① Admin opens R1 (lottery_phase = R1_COLLECTING)
         ↓
-② Check course status
+② Students submit wishes during the window (idempotent upsert, no lock, no contention)
         ↓
-③ Check credit limit
+③ Admin locks submission (R1_LOCKED)
         ↓
-④ Pre-check time conflicts against selected courses
+④ Admin runs the draw (R1_DRAWING): DB snapshot → in-memory allocation → single transaction
         ↓
-⑤ Execute Lua script (atomic Redis reservation)
+⑤ Admin publishes (R1_PUBLISHED): R1 drop window opens
         ↓
-⑥ Persist enrollment record (transaction)
-        ↓
-⑦ Sync database selected_count
-        ↓
-   Any failure → roll back the Redis reservation
+⑥ R2 re-runs for remaining seats; R2_PUBLISHED is final (no drop)
 ```
+
+### 2. Seat Accounting
+
+```sql
+remaining = max_capacity - selected_count      -- never negative
+```
+
+`selected_count` is maintained in-transaction by the draw, drops and admin-assisted enrollment.
+It is recounted once after publishing and can be triggered any time via
+`POST /admin/courses/selection/sync`.
+
+> No Redis copy of capacity is kept: the draw writes seats once, so a cache would only add
+> a second, diverging source of truth.
 
 ### 3. Conflict Rules
 
@@ -566,11 +655,72 @@ Two schedules conflict only when ALL conditions hold:
 3. Week ranges overlap;
 4. Week types compatible (weekly conflicts with anything; odd vs even only conflicts on shared parity weeks).
 
-### 4. Preloading & Reconciliation
+Shared by wish pre-check and admin-assisted enrollment (`ScheduleConflictUtils`).
 
-- **Preload** — `POST /admin/courses/cache/preload` writes capacity and selected sets into Redis.
-- **Lazy load** — if the cache is missing, the service rebuilds it from the database under a lock.
-- **Reconcile** — `SelectionSyncTask` runs every 5 minutes by default.
+### 4. Redis Usage
+
+| Redis Key | Type | Purpose |
+| --- | --- | --- |
+| `elective:selection:switch` | String | Enrollment switch (`on` / `off`) |
+| `elective:auth:token:{userId}` | String | Token whitelist |
+| `elective:lottery:draw:lock:{semesterId}:{round}` | String | Single-writer draw lock (10 min) |
+| `elective:lottery:hot:{semesterId}:{round}` | String(JSON) | Popularity snapshot (2 h) |
+
+### 5. Wish + Lottery (LOTTERY mode)
+
+#### 5.1 Phase state machine
+
+```
+IDLE
+ └─ open R1 → R1_COLLECTING ─ lock → R1_LOCKED ─ draw → R1_DRAWING ─ publish → R1_PUBLISHED
+                                                                                 │ (drop window)
+                                                                                 └─ open R2 → R2_COLLECTING
+                                                                                               └─ … → R2_PUBLISHED (final)
+```
+
+In the default `AUTO` mode, the first phase query after the wish deadline advances the round
+(lock → draw → publish) under a Redis lock; in `MANUAL` mode every transition is triggered by an
+administrator. Once `CLOSED`, published results remain reviewable by semester/round (read-only).
+
+#### 5.2 Why seats live only in the database
+
+The seat source is `course.max_capacity - COUNT(course_selection.status = 1)` (a database snapshot).
+Seats are decremented in memory during the draw and written once, so no second copy is needed —
+a Redis counter would only introduce a diverging source of truth.
+
+#### 5.3 Allocation rules
+
+1. **Student-centric allocation**: students are sorted by weight (`MIXED` = points → earned credits →
+   `HMAC-SHA256(seed, studentId)`) and processed once, avoiding the deadlock-prone course-rotation model.
+2. **Priority is intra-student**: wish #1 beats wish #2 for the same student; one student may win
+   multiple courses (no break).
+3. **Hard constraints**: no time conflict with locked/allocated courses, credit cap, no duplicate
+   occupancy, already-selected courses excluded, cancelled courses recorded as `COURSE_CANCELLED`.
+4. **Soft constraints**: conflicts between wishes are warnings only — otherwise "if A fails, fall back
+   to B" would be impossible.
+5. **Adjustment**: only zero-hit students who accept it, restricted to the same course type and
+   department (or public courses), still subject to conflict and credit checks.
+6. **No over-issuance**: seats decrement in memory and are not released before persistence.
+
+#### 5.4 Persistence and reruns
+
+- `lottery_result` rows are batch-inserted 500 at a time.
+- Awards are written to `course_selection` with "update if exists, insert otherwise" to avoid the
+  unique key still held by logically-deleted rows.
+- Before a rerun, current-round `select_type in (3,4)` rows are reset to dropped and the old batch is
+  marked `SUPERSEDED` (batch and result rows are retained), making reruns idempotent and traceable.
+- A Redis single-writer lock guards the draw; on failure the phase rolls back to `*_LOCKED`.
+
+#### 5.5 Fairness and verifiability
+
+- Submission time does **not** affect weight; any time within the window is equivalent.
+- `lottery_batch.seed` is published so third parties can re-compute the result from the wish snapshot.
+- Each wish keeps its outcome, reason and rank — no black box.
+- Popularity shows raw counts and coarse bands only (no ranking, hit rate or percentage), with the
+  aggregate snapshot cached for 2 hours to dampen herd behaviour.
+
+Detailed design: [Architecture 5.7](./docs/架构设计.md), [Implementation Notes 2.7](./docs/功能实现说明.md#27-志愿--抽签模块lottery),
+[API Reference 20](./docs/接口文档.md#20-志愿填报与抽签).
 
 ---
 
@@ -610,10 +760,12 @@ Check three things:
 </details>
 
 <details>
-<summary><b>2. "Course cache not ready"?</b></summary>
+<summary><b>2. Student cannot see "course selection"?</b></summary>
 
-The Redis capacity key is missing. The system normally rebuilds it automatically;
-if the error persists, verify Redis connectivity and trigger cache preloading.
+The enrollment entry is **Wish Submission**.
+If it says "wish submission is not open for the current semester", the semester's
+`lottery_phase` is not `R1_COLLECTING` / `R2_COLLECTING` — open the round in the
+admin lottery console.
 </details>
 
 <details>
@@ -667,6 +819,5 @@ Released under the [MIT License](./LICENSE).
 - [API Reference](./docs/接口文档.md)
 - [Deployment Guide](./docs/部署运维.md)
 - [Development Guide](./docs/开发指南.md)
-- [Changelog](./docs/更新日志.md)
 - [Mini Program README](./miniprogram/README.md)
 - [中文文档](./README.md)

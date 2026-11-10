@@ -1,8 +1,12 @@
 # CollegeElectiveSystem · 高校选修课管理系统
 
 > 基于 **Spring Boot 3 + Vue 3 + Redis** 的高校选修课管理系统。
-> 支持学生选课退课、教师课程管理与成绩录入、管理员教务管理；
-> 采用 **Redis + Lua 脚本** 实现选课高并发控制，有效防止超选，并自动校验上课时间冲突。
+> 支持学生志愿填报与抽签选课、教师课程管理与成绩录入、管理员教务管理。
+
+**选课采用「志愿填报 + 统一抽签」**：学生在填报期内提交志愿（志愿序 + 点数），
+截止后由后台一次性批算名额，R1 公布后可退选、R2 结果锁定。
+名额在分配时一次性写定，运行期没有并发扣减，也不需要缓存余量；
+抽签批次公开 seed，配合志愿快照可独立复算。
 
 [![Java](https://img.shields.io/badge/Java-21-orange)](https://openjdk.org/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.5-brightgreen)](https://spring.io/projects/spring-boot)
@@ -15,9 +19,9 @@
 
 ## 目录
 
-- [项目简介](#项目简介)
 - [系统展示](#系统展示)
-- [当前完成度说明](#当前完成度说明)
+- [当前完成度说明](#-当前完成度说明)
+- [项目简介](#项目简介)
 - [核心特性](#核心特性)
 - [技术栈](#技术栈)
 - [系统架构](#系统架构)
@@ -26,7 +30,7 @@
 - [学生端小程序](#学生端小程序)
 - [数据库设计](#数据库设计)
 - [接口文档](#接口文档)
-- [选课并发方案](#选课并发方案)
+- [选课机制](#选课机制志愿--抽签)
 - [账号说明](#账号说明)
 - [常见问题](#常见问题)
 - [开发规范](#开发规范)
@@ -36,93 +40,170 @@
 
 ## 系统展示
 
-> 以下均为系统**实际运行截图**（连接真实数据库与 Redis），非设计稿。
-
 ### 交互动画
 
-**选课中心** —— 课程列表、余量与选课窗口实时校验：
+**学生 · 志愿填报** —— 浏览课程、调整志愿序与投入点数，右侧实时汇总：
 
-![选课中心](./docs/images/00-selection-flow.gif)
+![志愿填报](./docs/images/00-wishes-flow.gif)
 
-**课表查看** —— 周课表渲染，点击课程卡片查看上课详情：
+**管理员 · 抽签报告** —— 从抽签控制台打开本轮批次，查看 seed、逐课程名额与逐志愿结论：
+
+![抽签报告](./docs/images/00-lottery-report.gif)
+
+**学生 · 课表查看** —— 周课表渲染，点击课程卡片查看上课详情：
 
 ![课表](./docs/images/00-timetable-detail.gif)
 
-**管理员数据概览** —— 统计图表与实时数据：
+**管理员 · 数据概览** —— 统计卡片、图表与选课开关：
 
 ![数据概览](./docs/images/00-admin-dashboard.gif)
 
-### 页面截图
+### 学生端
 
-**登录页**
+**志愿填报** —— 填报期内按「志愿序 + 投入点数」提交志愿；撞课、超学分等硬约束课程置灰并说明原因，
+软约束只提示不阻断，右侧实时汇总点数与志愿数：
+
+![学生志愿填报](./docs/images/02-student-wishes.png)
+
+**抽签结果** —— 中签门数、随机种子（可复制用于复算）、逐志愿投档顺位与未中原因；
+支持按学期与轮次回看（本轮结束后仍可查看），R1 公布后可退选，R2 结果为最终结果：
+
+![学生抽签结果](./docs/images/03-student-result.png)
+
+<details>
+<summary>更多学生端截图（我的选课、我的课表、我的成绩、教学评价）</summary>
+
+**我的选课** —— 学期与状态筛选、当前筛选学分合计与退课入口：
+
+![我的选课](./docs/images/04-student-selections.png)
+
+**我的课表** —— 9 节次 × 7 天周课表，含周次、节次时间与上课地点：
+
+![学生课表](./docs/images/05-student-timetable.png)
+
+**我的成绩** —— 总学分 / 已获学分 / 平均分 / 平均绩点四项统计与逐门成绩明细：
+
+![学生成绩](./docs/images/06-student-grades.png)
+
+**教学评价** —— 待评价课程与我的评价两个页签，四维星级、快捷标签与匿名提交：
+
+![学生教学评价](./docs/images/07-student-reviews.png)
+
+</details>
+
+### 教师端
+
+**我的授课** —— 按学期查看本人课程与选课进度，每门课直达「学生名单」与「成绩录入」：
+
+![教师授课](./docs/images/08-teacher-workbench.png)
+
+**教学课表** —— 本人全部课程按节次排布，排课冲突一眼可见：
+
+![教学课表](./docs/images/09-teacher-timetable.png)
+
+**成绩录入** —— 总评按 `平时成绩 × 30% + 期末成绩 × 70%` 自动计算；支持批量填充、分页、状态筛选与
+「已发布 / 草稿」计数徽标，保存草稿、整门课发布 / 撤回，并对个别学生做**单生更正**（必须填写原因，
+改前改后留痕可查，其余学生不受影响）；以及「导出成绩单 → Excel 线下批改 → 导入成绩」的闭环
+（导入只回填页面，确认后再保存草稿）：
+
+![成绩录入](./docs/images/10-teacher-grades.png)
+
+<details>
+<summary>更多教师端截图（教学评价）</summary>
+
+**教学评价** —— 所授课程的综合平均分、四维得分与参评人数：
+
+![教师教学评价](./docs/images/11-teacher-reviews.png)
+
+</details>
+
+### 管理端
+
+**数据概览** —— 学生 / 教师 / 课程 / 选课 / 院系统计，院系开课分布、成绩分布、热门课程 TOP 10，
+以及选课通道开关与填报时间快捷设置：
+
+![管理员数据概览](./docs/images/12-admin-dashboard.png)
+
+**抽签管理** —— 阶段控制台（R1 填报 → 抽签 → 公布 → R2 → 关闭）、批次列表与批次的 seed / 名额分配报告：
+
+![抽签管理](./docs/images/14-admin-lottery.png)
+
+**学期与选课设置** —— 学期起止日期、志愿填报窗口、评价开放时间与「设为当前」：
+
+![学期与选课设置](./docs/images/13-admin-semesters.png)
+
+<details>
+<summary>更多管理端截图（课程、学生、教师、评价、公告、基础信息、日志、登录锁定）</summary>
+
+**课程管理** —— 课程增删改查、排课、批量导入导出与「重算选课人数」：
+
+![课程管理](./docs/images/15-admin-courses.png)
+
+**学生管理** —— 学生信息维护、批量导入 / 启用 / 禁用 / 重置密码，以及教务代选与代退选：
+
+![学生管理](./docs/images/16-admin-students.png)
+
+**教师管理** —— 教师信息维护、批量导入、重置密码与账号状态管理：
+
+![教师管理](./docs/images/17-admin-teachers.png)
+
+**评价管理** —— 评价总数 / 已公开 / 已隐藏 / 平均分 / 参评率统计，支持公开、隐藏、删除与批量操作：
+
+![评价管理](./docs/images/18-admin-reviews.png)
+
+**公告管理** —— 置顶、目标角色（学生 / 教师）、发布 / 下架与批量操作：
+
+![公告管理](./docs/images/19-admin-notices.png)
+
+**基础信息** —— 院系、专业、教室三类字典维护，支持批量导入：
+
+![基础信息](./docs/images/20-admin-baseinfo.png)
+
+**操作日志** —— 注解式审计：操作人、耗时、请求参数与异常堆栈：
+
+![操作日志](./docs/images/21-admin-logs.png)
+
+**登录锁定** —— 账号与来源 IP 双维度计数，管理员可查看失败次数、剩余时间并一键解锁：
+
+![登录锁定](./docs/images/22-admin-login-locks.png)
+
+</details>
+
+### 通用页面
+
+**登录页** —— 账号密码登录，连续失败触发临时锁定：
 
 ![登录页](./docs/images/01-login.png)
 
-**管理员 · 数据概览**
+**公共信息** —— 学生与教师的公告中心，未读标记、仅看未读与一键全部已读：
 
-![管理员数据概览](./docs/images/02-admin-dashboard.png)
+![公共信息](./docs/images/23-common-notices.png)
 
-**管理员 · 学期与选课设置**
+**消息中心** —— 系统公告、成绩发布、评价审核等站内信，支持全部 / 未读 / 已读筛选：
 
-![学期管理](./docs/images/03-admin-semesters.png)
+![消息中心](./docs/images/24-common-messages.png)
 
-**管理员 · 课程管理**
-
-![课程管理](./docs/images/04-admin-courses.png)
-
-**管理员 · 评价管理**
-
-![评价管理](./docs/images/05-admin-reviews.png)
-
-**管理员 · 操作日志**
-
-![操作日志](./docs/images/06-admin-logs.png)
-
-**学生 · 选课中心**
-
-![学生选课中心](./docs/images/07-student-courses.png)
-
-**学生 · 课表**
-
-![学生课表](./docs/images/08-student-timetable.png)
-
-**学生 · 成绩**
-
-![学生成绩](./docs/images/09-student-grades.png)
-
-**教师 · 我的授课**
-
-![教师授课](./docs/images/11-teacher-workbench.png)
-
-<details>
-<summary>更多截图（教学评价）</summary>
-
-**学生 · 教学评价**
-
-![学生评价](./docs/images/10-student-reviews.png)
-
-**教师 · 评价分析**
-
-![教师评价分析](./docs/images/12-teacher-reviews.png)
-
-</details>
+> 另有「个人中心」（资料维护、修改密码）页面。
 
 ---
 
 ## ⚠️ 当前完成度说明
 
-本项目已完成**框架搭建 + 基础设施 + 全部业务模块**。**选课模块**（11 个方法，含教务代选）
-与**成绩模块**（6 个方法，含录入、发布与撤回）的 Service 均已实现，
-Controller 已改为直接注入，可直接联调。
-详见 [功能实现说明文档](./docs/功能实现说明.md)。
+本项目已完成**框架搭建 + 基础设施 + 全部业务模块**。**选课模块**与**成绩模块**
+（含录入、发布与撤回）的 Service 均已实现，Controller 已改为直接注入，可直接联调。
+
+> **选课机制**：采用**「志愿 + 抽签」**（两轮填报 + 抽签 + 调剂 + 退选窗口），
+> 学生端入口为「志愿填报 / 抽签结果」，管理端入口为「抽签管理」。
+> 详见 [功能实现说明文档](./docs/功能实现说明.md)。
 
 | 模块 | 状态 | 说明 |
 | --- | --- | --- |
 | 认证与个人中心 | ✅ 可用 | JWT 登录、权限、密码管理 |
-| 课程管理 | ✅ 可用 | 课程 CRUD、排课、冲突校验、统计、缓存预热 |
+| 课程管理 | ✅ 可用 | 课程 CRUD、排课、冲突校验、统计、已选人数重算 |
 | 学生 / 教师管理 | ✅ 可用 | 信息维护、账号管理、教务代选与代退选 |
 | 基础信息 / 学期 / 公告 / 日志 | ✅ 可用 | 教务管理全套能力 |
-| **选课模块** | ✅ **可用** | 选课 / 退课（Redis 原子预占 + 缓存回源 + 落库回滚）、浏览课程、时间冲突预检、我的选课、缓存预热、人数一致性同步、教务代选 |
+| **志愿抽签** | ✅ **可用** | 志愿填报（点数额度 + 调剂）、提交前复核、填报热度、两轮抽签、公开 seed 可复算、R1 退选/R2 禁退、结果按学期/轮次回看（往期只读）、管理端阶段控制台与批次报告、我的选课与退选、人数一致性重算 |
+| **教务代选 / 代退选** | ✅ **可用** | 抽签结束后的补救：学分、冲突、容量、重复选课校验与抽签共用 |
 | **成绩模块** | ✅ **可用** | 成绩分页、录入单、成绩单与绩点统计、批量录入、发布与撤回 |
 | **教学评价模块** | ✅ **可用** | 学生提交评价、教师查看评价、管理员审核与统计（前后端均已完成） |
 | **学生端小程序** | ✅ **可用** | 教学评价、课表、成绩查询（原生微信小程序，复用后端接口） |
@@ -134,8 +215,14 @@ Controller 已改为直接注入，可直接联调。
 > 详见 [功能实现说明第 4 节](./docs/功能实现说明.md#4-教学评价模块)
 > 与 [接口文档第 13-15 节](./docs/接口文档.md#13-教学评价)。
 >
+> **志愿 + 抽签**已完整实现（学生填报 / 抽签结果 / 管理端控制台），
+> 详见 [功能实现说明 2.7](./docs/功能实现说明.md#27-志愿--抽签模块lottery) 与
+> [接口文档 20](./docs/接口文档.md#20-志愿填报与抽签)。
+> 抽签结果仍写入 `course_selection`，课表 / 成绩 / 教师名单无需任何改造。
+>
 > 另提供**学生端微信小程序**（`miniprogram/`），支持教学评价、课表与成绩查询，
 > 复用后端既有接口，无需额外部部署。详见 [小程序说明](./miniprogram/README.md)。
+> 小程序暂未接入志愿抽签（仅 Web 端提供）。
 
 👉 **业务规则与验收清单请查阅 [功能实现说明文档](./docs/功能实现说明.md)**
 （包含业务规则、Redis 方案、算法参考与验收清单）
@@ -145,16 +232,19 @@ Controller 已改为直接注入，可直接联调。
 ## 项目简介
 
 本系统面向高校教务场景，覆盖 **学生 / 教师 / 管理员** 三类角色，提供选课、排课、成绩、
-公告与教务统计的全流程能力。系统重点解决传统选课系统在开放选课瞬间的
-**高并发抢课导致超选** 问题，并内置 **上课时间冲突自动检测**。
+公告与教务统计的全流程能力，并内置 **上课时间冲突自动检测**。
+
+选课采用**志愿填报 + 抽签**：填报期内学生提交志愿（含志愿序与点数），截止后统一抽签。
+投档以学生为单位（点数 → 已获学分 → 可复现随机），一人可中多门，
+零中签且接受调剂者再按同类课程静态调剂。
 
 ### 角色与职责
 
 | 角色 | 主要能力 |
 | --- | --- |
-| **学生 STUDENT** | 浏览可选课程、选课 / 退课、查看个人课表、查询成绩单与绩点、提交教学评价 |
-| **教师 TEACHER** | 查看授课课程、查看学生名单、录入 / 发布 / 撤回成绩、查看教学课表、查看本人课程评价 |
-| **管理员 ADMIN** | 课程与排课管理、学生管理、教师管理、院系 / 专业 / 教室维护、学期与选课窗口设置、公告发布、操作日志审计、选课开关与缓存预热、评价审核与统计 |
+| **学生 STUDENT** | 填报志愿与查看抽签结果、我的选课与退选、查看个人课表、查询成绩单与绩点、提交教学评价 |
+| **教师 TEACHER** | 查看授课课程、查看学生名单、录入 / 发布 / 撤回 / 更正成绩、查看教学课表、查看本人课程评价 |
+| **管理员 ADMIN** | 课程与排课管理、学生管理、教师管理、院系 / 专业 / 教室维护、学期与填报窗口设置、公告发布、操作日志审计、填报开关与已选人数重算、**抽签阶段控制与批次报告**、评价审核与统计 |
 
 > 其中「教务代选」「成绩录入 / 发布」的详细校验规则详见 [功能实现说明文档](./docs/功能实现说明.md)。
 
@@ -163,10 +253,11 @@ Controller 已改为直接注入，可直接联调。
 ## 核心特性
 
 - **表结构自动初始化**：开发环境启动时自动检测并创建缺失的数据表，无需手工执行建表脚本；只建表不删数据，重复启动无副作用。
-- **高并发选课安全**：Redis + Lua 脚本原子化完成「查重 → 余量校验 → 扣减 → 记录已选」四步操作，杜绝超选与重复选课；落库失败自动归还预占。
-- **时间冲突自动校验**：基于「星期 + 节次 + 周次 + 单双周」四维重叠判定，选课前预检与落库前复检双重保障。
-- **缓存回源防击穿**：容量缓存缺失时按「短锁 + 自旋等待 + 双重检查」重建，避免首次开放选课时大量「缓存未就绪」失败。
-- **缓存预热与一致性兜底**：管理员可一键预热课程缓存；定时任务每 5 分钟对「数据库计数 / Redis 容量 / Redis 已选集合」做三方比对并校正偏差，保证最终一致。
+- **志愿 + 抽签**：填报期只写草稿志愿、无锁无竞争；截止后基于数据库快照统一抽签，学生维度投档、一人可中多门、自动撞课/学分校验，零中签者同类调剂；R1 可退选、R2 结果为最终结果。抽签全程留痕（批次、seed、逐志愿结论），可独立复算。
+- **名额零竞争**：名额在抽签时一次性写定，余量按数据库口径 `最大容量 - 已选人数` 计算，不存在并发扣减，也不维护多余的缓存副本。
+- **时间冲突自动校验**：基于「星期 + 节次 + 周次 + 单双周」四维重叠判定，提交志愿前批量复核、教务代选前复检双重保障。
+- **结果自动出**：默认「自动」执行方式，填报截止后第一次有人打开页面即自动完成截止 → 抽签 → 公布；管理员可一键切「手动」逐步执行。
+- **人数可重算**：抽签公布后自动重算一次 `course.selected_count`，管理员也可随时一键重算，避免余量展示偏差。
 - **学分上限控制**：按学期限制学生可选总学分，超额自动拦截。
 - **JWT 无状态认证**：令牌写入 Redis 白名单，支持服务端主动注销；临近过期自动滑动续期。
 - **登录安全防护**：连续登录失败锁定、密码 bcrypt 加密、修改密码后强制重新登录。
@@ -188,7 +279,7 @@ Controller 已改为直接注入，可直接联调。
 | Spring Security | 6.x | 认证与鉴权 |
 | MyBatis-Plus | 3.5.7 | ORM、分页、乐观锁、逻辑删除 |
 | MySQL | 8.0 | 业务数据存储 |
-| Redis | 7.x | 选课原子操作、缓存、令牌白名单 |
+| Redis | 7.x | 令牌白名单、抽签锁、热度快照 |
 | JJWT | 0.12.6 | JWT 令牌签发与解析 |
 | Knife4j | 4.5.0 | OpenAPI 3 接口文档 |
 | Hutool | 5.8.32 | 通用工具类 |
@@ -243,7 +334,7 @@ Docker、Docker Compose、Nginx
            │         │                           │
    ┌───────▼──────┐  │                  ┌────────▼────────┐
    │  MySQL 8.0   │  │                  │     Redis 7     │
-   │  业务数据持久化 │  │                  │ 选课原子操作/缓存 │
+   │  业务数据持久化 │  │                  │ 令牌/锁/快照     │
    └──────────────┘  └──────────────────┴─────────────────┘
 ```
 
@@ -259,7 +350,7 @@ Docker、Docker Compose、Nginx
 | 安全层 | `security` | JWT 签发解析、认证过滤器、上下文工具 |
 | 切面层 | `aspect` | 操作日志、性能观测 |
 | 配置层 | `config` | 安全、Redis、MyBatis-Plus、异步、文档等 |
-| 任务层 | `task` | 选课数据一致性兜底定时任务 |
+| 抽签执行 | `LotteryServiceImpl` | AUTO 模式由阶段查询触发推进，无调度器 |
 
 ---
 
@@ -273,11 +364,15 @@ Docker、Docker Compose、Nginx
 | Maven | 3.8+ | 后端构建 |
 | Node.js | 18+ | 前端构建 |
 | MySQL | 8.0+ | 业务数据库 |
-| Redis | 6.0+ | 缓存与选课并发控制 |
+| Redis | 6.0+ | 令牌白名单、抽签锁与热点快照 |
 
 ### 方式一：Docker Compose 一键启动（推荐）
 
 ```bash
+# 首次部署：复制环境变量模板并填写强口令
+#   MYSQL_ROOT_PASSWORD / REDIS_PASSWORD / JWT_SECRET（JWT_SECRET 至少 32 字节）
+cp .env.example .env
+
 # 在项目根目录执行
 docker compose up -d --build
 
@@ -316,8 +411,8 @@ mysql -uroot -p < backend/src/main/resources/db/demo-data.sql
 mysql -uroot -p < scripts/seed-extra-demo.sql
 ```
 
-> 演示数据规模：20 名学生、8 名教师、20 门课程、261 条选课记录、215 条成绩记录、
-> 159 条课程评价。其中 `seed-extra-demo.sql` 为**当前学期**补齐成绩与教学评价
+> 演示数据规模：20 名学生、8 名教师、5 个学期、38 门课程、53 条排课、344 条选课记录、
+> 298 条成绩记录、159 条课程评价。其中 `seed-extra-demo.sql` 为**当前学期**补齐成绩与教学评价
 > （评价页面默认只筛当前学期，缺了这批数据会显示为空），脚本幂等、可重复执行。
 > 全部选课组合已通过时间冲突校验。详见 [演示数据说明](./docs/演示数据说明.md)。
 >
@@ -385,16 +480,16 @@ CollegeElectiveSystem/
 │       │   │   ├── dto/               # 请求参数对象
 │       │   │   ├── entity/            # 数据库实体
 │       │   │   ├── interceptor/       # 请求耗时拦截器
+│       │   │   ├── lottery/           # 志愿抽签算法（纯内存、可复现）
 │       │   │   ├── mapper/            # MyBatis-Plus Mapper
 │       │   │   ├── security/          # JWT 与安全上下文
 │       │   │   ├── service/           # 业务接口与实现
-│       │   │   ├── task/              # 定时任务
 │       │   │   └── vo/                # 响应视图对象
 │       │   └── resources/
 │       │       ├── application*.yml   # 多环境配置
 │       │       ├── logback-spring.xml # 日志配置
 │       │       ├── db/                # schema.sql / data.sql
-│       │       ├── lua/               # 选课/退课原子脚本
+│       │       ├── lua/               # 登录失败计数 / 安全释放锁脚本
 │       │       └── mapper/            # MyBatis XML
 │       └── test/java/                 # 单元测试
 ├── frontend/                                # 前端工程
@@ -409,6 +504,8 @@ CollegeElectiveSystem/
 │       ├── styles/         # 全局样式与主题变量
 │       ├── utils/          # 请求封装、字典、令牌存储
 │       └── views/          # 页面（login / dashboard / student / teacher / admin / common）
+│           ├── student/lottery/   # 志愿填报、抽签结果
+│           └── admin/lottery.vue  # 抽签控制台
 ├── miniprogram/                             # 学生端微信小程序（原生，无构建依赖）
 │   ├── README.md                           # 运行说明
 │   ├── app.js / app.json / app.wxss        # 入口、页面注册、全局样式
@@ -453,7 +550,7 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 
 ## 数据库设计
 
-共 **17 张表**，完整 DDL 见 `backend/src/main/resources/db/schema.sql`。
+共 **22 张表**，完整 DDL 见 `backend/src/main/resources/db/schema.sql`。
 
 | 表名 | 说明 | 关键约束 |
 | --- | --- | --- |
@@ -462,11 +559,15 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 | `major` | 专业 | `major_code` 唯一 |
 | `student` | 学生扩展信息 | `stu_no` 唯一；`user_id` 唯一 |
 | `teacher` | 教师扩展信息 | `teacher_no` 唯一；`user_id` 唯一 |
-| `semester` | 学期与选课窗口 | `semester_code` 唯一；`is_current` 标记当前学期 |
+| `semester` | 学期与填报窗口 | `semester_code` 唯一；`is_current` 标记当前学期；`lottery_phase` 驱动抽签阶段 |
 | `classroom` | 教室 | `room_no` 唯一 |
 | `course` | 课程与开课信息 | `(course_code, semester_id)` 唯一；`version` 乐观锁 |
 | `course_schedule` | 课程排课（一课程多时段） | 索引 `(semester_id, day_of_week)` |
-| `course_selection` | 选课记录 | `(student_id, course_id, semester_id)` 唯一 |
+| `course_selection` | 选课记录（抽签/调剂/代选结果） | `(student_id, course_id, semester_id)` 唯一；`lottery_round` / `drop_locked` 标记抽签来源与禁退 |
+| `course_wish` | 抽签志愿（每轮草稿） | `(student_id, course_id, semester_id, round_no)` 唯一；物理删除避免唯一键残留 |
+| `lottery_batch` | 抽签批次（seed、统计、状态与公布信息） | `(semester_id, round_no, attempt_no)` 唯一；重跑/回滚只改状态，历史留档 |
+| `lottery_batch_snapshot` | 抽签输入快照（课程/学生/志愿） | 一批次一份，gzip + SHA-256，支持独立复算 |
+| `lottery_result` | 逐志愿中签/未中原因 | 索引 `(batch_id, student_id)`、`(batch_id, course_id)`；明细按保留期清理 |
 | `course_grade` | 课程成绩 | `selection_id` 唯一；`status` 控制发布状态 |
 | `notice` | 系统公告 | `(status, publish_time)` 索引 |
 | `sys_log` | 操作日志 | 无逻辑删除，按时间归档 |
@@ -480,7 +581,9 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 - **逻辑删除**：除 `sys_log` 与 `course_review` 外，所有表使用 `deleted` 字段（0 未删除 / 1 已删除），由 MyBatis-Plus 自动处理。
   `sys_log` 按时间物理归档；`course_review` 因 `selection_id` 唯一键必须物理删除（详见 [数据库设计 3.14](./docs/数据库设计.md#314-course_review-课程评价)）。
 - **乐观锁**：`course.version` 用于并发更新课程信息时的冲突检测。
-- **选课唯一约束**：`course_selection` 上的唯一索引是防重复选课的最后一道数据库级保障。
+- **选课唯一约束**：`course_selection` 上的唯一索引是防重复选课的最后一道数据库级保障；抽签重跑通过「有则更新、无则新增」复用同一行，避免逻辑删除行继续占用唯一键。
+- **抽签阶段**：`semester.lottery_phase`（IDLE → R1_* → R2_* → CLOSED）决定学生能做什么；`selection_mode` 在本分支恒为 `LOTTERY`，仅保留字段以兼容旧库。
+- **抽签可复算**：`lottery_batch.seed` 在公布时对学生可见，`lottery_batch_snapshot` 冻结当次课程池、剩余名额、排课、学生已占用时段/学分与全部志愿（SHA-256 校验），可独立复算；`lottery_result` 记录每个志愿的中签状态、未中原因与投档顺位。
 - **成绩计算**：`total_score = usual_score × 0.3 + exam_score × 0.7`，绩点采用 4.0 制换算。
 
 ---
@@ -516,6 +619,8 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 | 13 | 学生教学评价 | `/student/reviews/**`、`/student/courses/{id}/review-summary` | 学生 |
 | 14 | 教师教学评价 | `/teacher/reviews/**`、`/teacher/courses/{id}/reviews` | 教师 |
 | 15 | 评价管理 | `/admin/reviews/**` | 管理员 |
+| 16 | 学生志愿抽签 | `/student/lottery/**` | 学生 |
+| 17 | 抽签管理 | `/admin/lottery/**`、`/admin/semesters/{id}/lottery/**` | 管理员 |
 
 ### 统一响应结构
 
@@ -536,7 +641,7 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 | 401 | 未登录或登录已过期 |
 | 403 | 无操作权限 |
 | 2001-2009 | 用户与权限相关业务错误 |
-| 3001-3012 | 课程与选课相关业务错误 |
+| 3001-3019 | 课程、选课与志愿抽签相关业务错误（3013 禁退 / 3014 阶段不允许 / 3015 志愿不存在 / 3016 超限 / 3017 批次不存在 / 3018 学期已归档 / 3019 课程已修完） |
 | 4001-4004 | 成绩相关业务错误 |
 | 5001-5005 | 系统与数据相关业务错误（5005 当前学期未设置） |
 | 6001-6006 | 教学评价相关业务错误（6006 当前不在评价开放时间内） |
@@ -544,100 +649,30 @@ AppID 选「测试号」，并在本地设置中勾选「不校验合法域名�
 
 ---
 
-## 选课并发方案
+## 选课机制（志愿 + 抽签）
 
-选课是本系统最核心的高并发场景，设计方案如下。
+系统的选课机制：**填报期内提交志愿，截止后统一抽签**。
+名额在抽签时一次性写定，运行期只有退选与代选两类变更，均即时体现。
 
-### 1. Redis 原子预占（核心）
+> 抽签结果写入 `course_selection`，课表、成绩、教师名单、导出等下游模块无需感知差异。
 
-`backend/src/main/resources/lua/select_course.lua`：
-
-```lua
-local capacity = redis.call('GET', KEYS[1])
-if capacity == false then return 3 end                          -- 缓存未就绪
-if redis.call('SISMEMBER', KEYS[2], ARGV[1]) == 1 then
-    return 1                                                     -- 已选过
-end
-if tonumber(capacity) <= 0 then return 2 end                     -- 余量不足
-redis.call('DECR', KEYS[1])
-redis.call('SADD', KEYS[2], ARGV[1])
--- 两个 Key 同步续期，保持生命周期一致（ARGV[2] 为 TTL 秒数）
-local ttl = tonumber(ARGV[2])
-if ttl and ttl > 0 then
-    redis.call('EXPIRE', KEYS[1], ttl)
-    redis.call('EXPIRE', KEYS[2], ttl)
-end
-return 0                                                         -- 预占成功
-```
-
-借助 Redis 单线程执行 Lua 脚本的特性，将「查重 + 余量判断 + 扣减 + 记录」合并为一个原子操作，
-从根本上避免并发场景下的超选问题。
-
-> **TTL 约定**：`SADD` 会自动创建 Set 且不带过期时间。若只给容量 Key 设 TTL，
-> 容量 Key 过期回源重建后，残留的永久 Set 会让 `SISMEMBER` 命中已退课的学生，
-> 从而误判为「已选过」。因此脚本对两个 Key 同步续期，调用方传入
-> `RedisKeys.DEFAULT_CACHE_SECONDS`。
-
-| Redis Key | 类型 | 说明 |
-| --- | --- | --- |
-| `elective:course:capacity:{courseId}` | String | 课程剩余容量（30 分钟过期） |
-| `elective:course:selected:{courseId}` | Set | 已选学生 ID 集合（30 分钟过期） |
-| `elective:selection:switch` | String | 选课总开关（on / off） |
-| `elective:auth:token:{userId}` | String | 令牌白名单 |
-| `elective:selection:queue:{courseId}` | ZSET | 排队队列（仅启用排队时使用） |
-| `elective:selection:token:{courseId}:{sid}` | String | 排队令牌 |
-
-### 2. 选课排队与削峰（可选）
-
-> **与超卖防护的关系**：上面的 Lua 预占解决**超卖**（两人抢最后一个名额）；
-> 排队解决**峰值请求压垮数据库**。两者是不同层次的保护，不可相互替代。
-
-高峰期上千个请求同时进入「校验 → 落库 → 同步计数」会打满连接池。排队把
-进入核心流程的并发限制在配置值以内，超出部分在 Redis 层完成等待。
+### 1. 一次完整的选课周期
 
 ```
-入队： seq = INCR(queue_seq)
-叫号： currentSeq = (now - qstartAt) / 1000 × queuePerSecond
-放行： mySeq <= currentSeq
+① 管理员开启 R1 填报（lottery_phase = R1_COLLECTING）
+        ↓
+② 学生在填报期提交志愿（整批覆盖，幂等 upsert，无锁无竞争）
+        ↓
+③ 管理员截止填报（R1_LOCKED）
+        ↓
+④ 管理员执行抽签（R1_DRAWING）：读数据库快照 → 内存批算 → 事务内落库
+        ↓
+⑤ 公布结果（R1_PUBLISHED）：开放 R1 退选窗口
+        ↓
+⑥ R2：仅剩余名额的课程可再填一轮，R2_PUBLISHED 为最终结果（禁退）
 ```
 
-**用时间换算而非定时任务推进叫号**，因此任何实例在任意时刻算出的进度都一致，
-天然支持多实例部署，无需分布式协调。
-
-```yaml
-elective:
-  selection:
-    queue-enabled: false    # 默认关闭，压测验证后再启用
-    queue-per-second: 50    # 建议不超过连接池容量的 1/2
-    queue-max-size: 5000
-    queue-token-ttl-seconds: 120
-```
-
-> ⚠️ 排队令牌是**软约束**：无令牌时仍放行选课（超卖已由Lua 兜底），
-> 仅「有令牌但未叫到」才拒绝。这样 Redis 抖动不会导致选课整体不可用。
-> 详细设计见 [架构设计 5.1.1](./docs/架构设计.md)。
-
-### 3. 完整选课流程
-
-```
-① 校验选课开关与选课时间窗口
-        ↓
-② 校验课程状态（是否下架 / 结课）
-        ↓
-③ 校验学分上限（选课后不得超过配置上限）
-        ↓
-④ 时间冲突预检（与已选课程逐条比对）
-        ↓
-⑤ 执行 Lua 脚本完成 Redis 原子预占
-        ↓
-⑥ 预占成功 → 写入选课记录（事务）
-        ↓
-⑦ 同步数据库 selected_count
-        ↓
-   任一步失败 → 回滚 Redis 预占（归还余量 + 移除记录）
-```
-
-### 4. 时间冲突判定规则
+### 2. 时间冲突判定规则
 
 两条排课记录被判定为冲突，需同时满足：
 
@@ -646,11 +681,107 @@ elective:
 3. **周次重叠**：`[startWeekA, endWeekA]` 与 `[startWeekB, endWeekB]` 有交集；
 4. **周类型兼容**：若一方为「每周」则冲突；若为「单周 / 双周」则需存在同为奇偶数的公共周次。
 
-### 5. 缓存预热与一致性兜底
+判定实现在 `ScheduleConflictUtils`，被「提交前复核（`/student/lottery/precheck`）」
+与「教务代选」共用；抽签批算内部使用同一套规则做硬约束。
 
-- **预热**：管理员在开放选课前调用 `POST /admin/courses/cache/preload`，将课程余量与已选集合写入 Redis。
-- **懒加载**：选课时若发现缓存缺失，自动按数据库数据回源并加锁重建。
-- **兜底同步**：`SelectionSyncTask` 默认每 5 分钟校正一次课程已选人数与 Redis 余量。
+### 3. 名额口径
+
+余量统一按数据库口径计算：
+
+```sql
+remaining = max_capacity - selected_count      -- 不小于 0
+```
+
+`selected_count` 由抽签落库、退选、教务代选在事务内同步维护；
+抽签公布后会按 `course_selection` 真实记录数重算一次，管理员也可随时触发
+`POST /admin/courses/selection/sync`。
+
+> 余量只保留数据库一份，避免出现「缓存与库两份数字」的口径漂移。
+
+### 4. 退选
+
+- 学生退选复用 `POST /student/courses/{courseId}/drop`；
+- R1 公布后可退，超过 `r1_drop_deadline` 关闭；R2 结果 `drop_locked = 1`，退选返回 `3013`；
+- 已录入成绩的课程不可退；教务代退选不受窗口限制（补救场景）。
+
+### 5. Redis 仍在用在哪里
+
+| Redis Key | 类型 | 说明 |
+| --- | --- | --- |
+| `elective:selection:switch` | String | 填报通道总开关（on / off），关闭后提交志愿返回 `3007` |
+| `elective:auth:token:{userId}` | String | 令牌白名单 |
+| `elective:lottery:draw:lock:{semesterId}:{round}` | String | 抽签单写者锁（10 分钟） |
+| `elective:lottery:hot:{semesterId}:{round}` | String(JSON) | 填报热度快照（2 小时） |
+
+> 课程余量与已选集合不占用 Redis。
+
+### 6. 志愿 + 抽签（LOTTERY 模式）
+
+#### 6.1 阶段状态机
+
+```
+IDLE
+ └─ 开启 R1 → R1_COLLECTING ─ 截止 → R1_LOCKED ─ 抽签 → R1_DRAWING ─ 公布 → R1_PUBLISHED
+                                                                          │（退选窗口）
+                                                                          └─ 开启 R2 → R2_COLLECTING
+                                                                                        └─ … → R2_PUBLISHED（最终）
+```
+
+- 执行方式默认「自动」：填报截止后，下一次打开页面即自动完成「截止 → 抽签 → 公布」；
+  管理员可随时切「手动」，逐步点击核对停开课程与数据；
+- R1 公布后开放退选窗口（`r1_drop_deadline`），开启 R2 时自动关闭；
+- R2 结果为最终结果，`course_selection.drop_locked = 1`，退选返回 `3013`。
+
+#### 6.2 名额口径为什么用数据库
+
+分配期的名额口径是 `course.max_capacity - COUNT(course_selection.status=1)`（数据库快照）。
+名额在内存批算时扣减、落库后不再对外释放，因此不存在「同一名额被两次分配」的可能。
+
+#### 6.3 投档规则
+
+1. **学生维度投档**：按权重（`MIXED` = 点数 → 已获学分 → `HMAC-SHA256(seed, studentId)`）排序，
+   一名学生只被处理一次，避免「课程维度轮转」造成的无解死锁；
+2. **志愿序只在本生内部生效**：第 1 志愿优先于第 2 志愿；一人可中多门，不 break；
+3. **硬约束**：不撞课（与已选/已中签课程）、不超学分、不重复占用、已选中课程不再投、停开课程记 `COURSE_CANCELLED`；
+4. **软约束**：志愿之间撞课只提示、不阻断——否则会扼杀「A 不中落 B」；
+5. **调剂**：仅对零中签且接受调剂的学生，按同类课程 / 同院系（或公选）静态调剂，且仍受撞课与学分约束；
+6. **不超发**：名额在内存中扣减，落库前不再对外释放。
+
+#### 6.4 落库与重跑
+
+- 结果明细 `lottery_result` 按 500 条批量插入；
+- 中签记录写入 `course_selection` 时采用「有则复用、无则新增」，规避逻辑删除行占用唯一键；
+- 重跑前先把本轮 `select_type in (3,4)` 置回「已退选」，并把旧批次置为 `SUPERSEDED`
+  （批次与明细保留留档），因此**重跑幂等**且历史可追溯；
+- 抽签使用 Redis 单写者锁（`elective:lottery:draw:lock:{semesterId}:{round}`），失败自动回退到 `*_LOCKED`。
+
+#### 6.5 公平性与可验证
+
+- 提交时间**不参与**权重，填报期内任何时刻提交等价；
+- 公布时公开 `lottery_batch.seed`，配合志愿快照即可被第三方独立复算；
+- 逐志愿留下「中签 / 未中原因 / 投档顺位」，避免黑箱；
+- 热度只给原始人数与分档，不给排名/中签率/百分比概率，聚合公告走 2 小时快照，压制羊群效应。
+
+#### 6.6 关键配置
+
+```yaml
+elective:
+  lottery:
+    enabled: true                 # 总开关（紧急回退用）
+    weight-strategy: MIXED        # RANDOM / POINTS / MIXED
+    force-adjust: true            # 强制接受调剂
+    max-wishes: 8                 # 每轮最多志愿数
+    points-budget: 100            # 每轮点数总额度
+    min-open-wish-count: 0        # 最低开课志愿数（生产建议 15）
+    hot-cache-seconds: 7200       # 热度快照缓存
+    hot-threshold-medium: 1.0
+    hot-threshold-high: 2.0
+    hot-threshold-extreme: 4.0
+    draw-lock-seconds: 600        # 抽签单写者锁
+```
+
+> 详细实现见 [架构设计 5.7](./docs/架构设计.md)、[功能实现说明 2.7](./docs/功能实现说明.md#27-志愿--抽签模块lottery)、
+> [接口文档 20](./docs/接口文档.md#20-志愿填报与抽签)。
 
 ---
 
@@ -681,26 +812,28 @@ elective:
 ## 常见问题
 
 <details>
-<summary><b>1. 选课提示「选课通道已关闭」？</b></summary>
+<summary><b>1. 提交志愿提示「选课通道已关闭」？</b></summary>
 
 检查三处配置：
 - `elective.selection.enabled` 是否为 `true`（`application.yml`）；
 - Redis 中 `elective:selection:switch` 是否为 `off`（管理员可在系统管理中切换）；
-- 当前学期是否已设置选课开放时间，且当前时间处于窗口内。
+- 当前学期是否处于填报阶段（`lottery_phase = R1_COLLECTING / R2_COLLECTING`）且在
+  `wish_start_time ~ wish_end_time` 窗口内。
 </details>
 
 <details>
-<summary><b>2. 选课提示「课程缓存尚未就绪」？</b></summary>
+<summary><b>2. 学生端怎么选课？为什么没有「选课」按钮？</b></summary>
 
-说明 Redis 中缺少该课程的余量键。正常情况系统会自动回源重建；
-若持续报错，请确认 Redis 连接正常，并尝试管理员执行 **缓存预热**。
+本系统的选课入口是「志愿填报」，提交后由抽签统一分配名额，因此没有逐个点选的按钮。
+若页面提示「当前学期暂未开放志愿填报」，说明该学期的 `lottery_phase` 还不是
+`R1_COLLECTING`/`R2_COLLECTING`，请管理员在「抽签管理」中开启对应轮次。
 </details>
 
 <details>
 <summary><b>3. 数据库已选人数与页面显示不一致？</b></summary>
 
-Redis 承担实时余量，数据库计数为兜底值。系统默认每 5 分钟自动同步一次，
-也可手动调用 `POST /admin/courses/selection/sync` 立即校正。
+余量完全以数据库 `course.selected_count` 为准，不经过 Redis。
+若数字异常（例如手工改过库），调用 `POST /admin/courses/selection/sync` 立即重算即可。
 </details>
 
 <details>
@@ -761,8 +894,8 @@ hotfix/xxx        紧急修复分支
 提交信息建议遵循 Conventional Commits：
 
 ```
-feat: 新增选课时间冲突自动校验
-fix: 修复并发选课下余量缓存不同步问题
+feat: 新增志愿填报前的时间冲突复核
+fix: 修复抽签公布后已选人数未同步问题
 docs: 完善 README 部署说明
 refactor: 重构成绩计算逻辑
 test: 补充排课冲突算法单元测试
@@ -794,6 +927,5 @@ test: 补充排课冲突算法单元测试
 - [接口文档](./docs/接口文档.md)
 - [部署运维](./docs/部署运维.md)
 - [开发指南](./docs/开发指南.md)
-- [更新日志](./docs/更新日志.md)
 - [文档索引](./docs/文档索引.md)
 - [English README](./README.en.md)
