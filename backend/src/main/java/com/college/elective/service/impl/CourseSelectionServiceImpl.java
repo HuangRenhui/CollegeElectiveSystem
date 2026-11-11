@@ -193,12 +193,15 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * @param pageSize   每页条数
      * @param semesterId 学期ID，为空表示全部学期
      * @param status     选课状态，为空表示全部状态
+     * @param action     操作筛选，为空表示不筛选：DROP-可退课 PENDING_REVIEW-待评价 REVIEWED-已评价
      */
     @Override
-    public PageResult<CourseSelection> pageMySelections(Long pageNum, Long pageSize, Long semesterId, Integer status) {
+    public PageResult<CourseSelection> pageMySelections(Long pageNum, Long pageSize, Long semesterId, Integer status,
+                                                        String courseType, String teacherName, String action) {
         Long studentId = SecurityUtils.requireStudentId();
         IPage<CourseSelection> page = baseMapper.selectStudentSelections(
-            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), studentId, semesterId, status, null, null);
+            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), studentId, semesterId, status,
+            null, null, courseType, teacherName, action);
         fillDropability(page.getRecords());
         fillScheduleText(page.getRecords());
         return PageResult.of(page);
@@ -288,12 +291,16 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * @param pageNum  页码
      * @param pageSize 每页条数
      * @param keyword  学号/姓名模糊匹配，为空不过滤
+     * @param status   选课状态，为空不过滤
+     * @param scoreEntered 成绩是否已录入，为空不过滤
      */
     @Override
-    public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize, String keyword) {
+    public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize,
+                                                          String keyword, Integer status, Boolean scoreEntered) {
         checkCourseAccess(courseId);
         IPage<CourseSelection> page = baseMapper.selectCourseStudents(
-            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), courseId, keyword);
+            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)),
+            courseId, keyword, status, scoreEntered);
         return PageResult.of(page);
     }
 
@@ -612,7 +619,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         // 分页参数经 Pages 归一化（null/越界等异常输入统一兜底为合法值）
         IPage<CourseSelection> page = baseMapper.selectStudentSelections(
             new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)),
-            studentId, semesterId, status, selectType, keyword);
+            studentId, semesterId, status, selectType, keyword, null, null, null);
         fillScheduleText(page.getRecords());
         return PageResult.of(page);
     }

@@ -55,14 +55,18 @@ public class StudentCourseController {
         return Result.success("退选成功", selectionService.dropCourse(courseId));
     }
 
-    @Operation(summary = "我的选课记录")
+    @Operation(summary = "我的选课记录", description = "action 可选：DROP-可退课 PENDING_REVIEW-待评价 REVIEWED-已评价")
     @GetMapping("/selections")
     public Result<PageResult<CourseSelection>> mySelections(
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "10") Long pageSize,
             @RequestParam(required = false) Long semesterId,
-            @RequestParam(required = false) Integer status) {
-        return Result.success(selectionService.pageMySelections(pageNum, pageSize, semesterId, status));
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String courseType,
+            @RequestParam(required = false) String teacherName,
+            @RequestParam(required = false) String action) {
+        return Result.success(selectionService.pageMySelections(
+            pageNum, pageSize, semesterId, status, courseType, teacherName, action));
     }
 
     @Operation(summary = "我的课表")

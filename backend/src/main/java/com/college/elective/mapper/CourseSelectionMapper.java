@@ -18,20 +18,27 @@ public interface CourseSelectionMapper extends BaseMapper<CourseSelection> {
 
     /**
      * 分页查询学生选课记录（含课程、教师、排课信息）。
+     *
+     * @param action 操作筛选：DROP-可退课 / PENDING_REVIEW-待评价 / REVIEWED-已评价，为空不过滤
      */
     IPage<CourseSelection> selectStudentSelections(IPage<CourseSelection> page,
                                                    @Param("studentId") Long studentId,
                                                    @Param("semesterId") Long semesterId,
                                                    @Param("status") Integer status,
                                                    @Param("selectType") Integer selectType,
-                                                   @Param("keyword") String keyword);
+                                                   @Param("keyword") String keyword,
+                                                   @Param("courseType") String courseType,
+                                                   @Param("teacherName") String teacherName,
+                                                   @Param("action") String action);
 
     /**
      * 查询教师的课程选课名单。
      */
     IPage<CourseSelection> selectCourseStudents(IPage<CourseSelection> page,
                                                 @Param("courseId") Long courseId,
-                                                @Param("keyword") String keyword);
+                                                @Param("keyword") String keyword,
+                                                @Param("status") Integer status,
+                                                @Param("scoreEntered") Boolean scoreEntered);
 
     /**
      * 查询指定学期学生已选课程的排课所需课程ID列表。

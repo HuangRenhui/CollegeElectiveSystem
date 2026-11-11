@@ -40,10 +40,15 @@ public interface CourseSelectionService extends IService<CourseSelection> {
      * @param pageSize   每页条数
      * @param semesterId 学期ID（可选）
      * @param status     选课状态（可选）：0-已退选 1-已选课 2-已修完
+     * @param courseType 课程类型（可选）：REQUIRED/ELECTIVE/PUBLIC
+     * @param teacherName 授课教师姓名（可选，模糊匹配）
+     * @param action     操作筛选（可选）：DROP-可退课 PENDING_REVIEW-待评价 REVIEWED-已评价
      * @return 分页选课记录
      */
     PageResult<CourseSelection> pageMySelections(Long pageNum, Long pageSize,
-                                                 Long semesterId, Integer status);
+                                                 Long semesterId, Integer status,
+                                                 String courseType, String teacherName,
+                                                 String action);
 
     /**
      * 查询指定课程的选课名单（教师/管理员）。
@@ -52,10 +57,13 @@ public interface CourseSelectionService extends IService<CourseSelection> {
      * @param pageNum  页码
      * @param pageSize 每页条数
      * @param keyword  姓名或学号模糊搜索（可选）
+     * @param status   选课状态（可选）：0-已退选 1-已选课 2-已修完
+     * @param scoreEntered 成绩是否已录入（可选），true 只看已录入，false 只看未录入
      * @return 分页选课记录
      */
     PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum,
-                                                   Long pageSize, String keyword);
+                                                   Long pageSize, String keyword,
+                                                   Integer status, Boolean scoreEntered);
 
     /**
      * 重算课程已选人数（运维兜底）。

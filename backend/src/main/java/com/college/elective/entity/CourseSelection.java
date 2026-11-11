@@ -101,6 +101,11 @@ public class CourseSelection extends BaseEntity {
     @TableField(exist = false)
     private String scheduleText;
 
+    /** 是否已提交该课程的评价（仅「已修完」课程有意义，用于操作列展示「去评价 / 已评价」） */
+    @Schema(description = "是否已提交评价")
+    @TableField(exist = false)
+    private Boolean reviewed;
+
     @Schema(description = "学生姓名")
     @TableField(exist = false)
     private String studentName;

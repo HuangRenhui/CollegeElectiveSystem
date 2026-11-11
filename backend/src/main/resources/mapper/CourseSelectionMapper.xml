@@ -22,11 +22,16 @@
         c.credit AS credit,
         c.course_type AS courseType,
         c.selectable AS selectable,
-        tu.real_name AS teacherName
+        tu.real_name AS teacherName,
+        EXISTS(SELECT 1 FROM course_review r
+               WHERE r.student_id = sel.student_id
+                 AND r.course_id = sel.course_id
+                 AND r.semester_id = sel.semester_id) AS reviewed
         FROM course_selection sel
         INNER JOIN course c ON c.id = sel.course_id AND c.deleted = 0
         LEFT JOIN teacher t ON t.id = c.teacher_id AND t.deleted = 0
         LEFT JOIN sys_user tu ON tu.id = t.user_id AND tu.deleted = 0
+        LEFT JOIN semester s ON s.id = sel.semester_id
         WHERE sel.deleted = 0
         AND sel.student_id = #{studentId}
         <if test="semesterId != null">
@@ -41,6 +46,35 @@
         <if test="keyword != null and keyword != ''">
             AND (c.course_name LIKE CONCAT('%', #{keyword}, '%')
             OR c.course_code LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="courseType != null and courseType != ''">
+            AND c.course_type = #{courseType}
+        </if>
+        <if test="teacherName != null and teacherName != ''">
+            AND tu.real_name LIKE CONCAT('%', #{teacherName}, '%')
+        </if>
+        <!-- 操作筛选：口径与 CourseSelectionServiceImpl#dropBlockReason 保持一致（改闸门需同步此处） -->
+        <if test="action == 'DROP'">
+            AND sel.status = 1
+            AND sel.score IS NULL
+            AND c.selectable = 1
+            AND (sel.drop_locked IS NULL OR sel.drop_locked = 0)
+            AND s.lottery_phase = 'R1_PUBLISHED'
+            AND (s.r1_drop_deadline IS NULL OR s.r1_drop_deadline &gt;= NOW())
+        </if>
+        <if test="action == 'PENDING_REVIEW'">
+            AND sel.status = 2
+            AND NOT EXISTS(SELECT 1 FROM course_review r
+                           WHERE r.student_id = sel.student_id
+                             AND r.course_id = sel.course_id
+                             AND r.semester_id = sel.semester_id)
+        </if>
+        <if test="action == 'REVIEWED'">
+            AND sel.status = 2
+            AND EXISTS(SELECT 1 FROM course_review r
+                       WHERE r.student_id = sel.student_id
+                         AND r.course_id = sel.course_id
+                         AND r.semester_id = sel.semester_id)
         </if>
         ORDER BY sel.select_time DESC
     </select>
@@ -67,6 +101,15 @@
         AND sel.course_id = #{courseId}
         <if test="keyword != null and keyword != ''">
             AND (su.real_name LIKE CONCAT('%', #{keyword}, '%') OR st.stu_no LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="status != null">
+            AND sel.status = #{status}
+        </if>
+        <if test="scoreEntered != null">
+            <choose>
+                <when test="scoreEntered">AND sel.score IS NOT NULL</when>
+                <otherwise>AND sel.score IS NULL</otherwise>
+            </choose>
         </if>
         ORDER BY st.stu_no ASC
     </select>

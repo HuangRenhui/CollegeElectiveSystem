@@ -115,6 +115,18 @@
           >
             <el-option v-for="r in roundOptions" :key="r" :label="roundLabel(r)" :value="r" />
           </el-select>
+          <el-select
+            v-model="courseType"
+            placeholder="全部类型"
+            clearable
+            style="width: 130px"
+            @change="wishPage = 1"
+          >
+            <el-option label="必修" value="REQUIRED" />
+            <el-option label="选修" value="ELECTIVE" />
+            <el-option label="公选" value="PUBLIC" />
+          </el-select>
+          <el-button @click="resetFilters">重置</el-button>
           <el-button link type="primary" :icon="Refresh" class="result-card__refresh" @click="load">
             刷新
           </el-button>
@@ -188,12 +200,12 @@
             </el-table-column>
           </el-table>
 
-          <div v-if="(result.wishResults || []).length" class="pagination-wrapper">
+          <div v-if="filteredWishResults.length" class="pagination-wrapper">
             <el-pagination
               v-model:current-page="wishPage"
               v-model:page-size="wishPageSize"
               :page-sizes="[10, 20, 50]"
-              :total="(result.wishResults || []).length"
+              :total="filteredWishResults.length"
               layout="total, sizes, prev, pager, next, jumper"
               @size-change="wishPage = 1"
             />
@@ -226,15 +238,31 @@ const summaryOpen = ref(true)
 const semesters = ref([])
 const semesterId = ref(null)
 const roundNo = ref(null)
+/** 课程类型筛选（必修/选修/公选），空表示全部 */
+const courseType = ref('')
 
-// 接口一次性返回全部明细（摘要统计需要全量），表格在前端分页
+// 接口一次性返回全部明细（摘要统计需要全量），表格在前端筛选 + 分页
 const wishPage = ref(1)
 const wishPageSize = ref(10)
 
+const filteredWishResults = computed(() => {
+  const list = result.value.wishResults || []
+  if (!courseType.value) return list
+  return list.filter((row) => row.courseType === courseType.value)
+})
+
 const wishRows = computed(() => {
   const start = (wishPage.value - 1) * wishPageSize.value
-  return (result.value.wishResults || []).slice(start, start + wishPageSize.value)
+  return filteredWishResults.value.slice(start, start + wishPageSize.value)
 })
+
+/** 重置筛选：清空类型与轮次，回到当前学期最新结果 */
+function resetFilters() {
+  courseType.value = ''
+  roundNo.value = null
+  wishPage.value = 1
+  load()
+}
 
 // 轮次筛选只列有结果的轮次；当前展示的轮次即使不在列表里也补上，避免下拉框显示成数字
 const roundOptions = computed(() => {
