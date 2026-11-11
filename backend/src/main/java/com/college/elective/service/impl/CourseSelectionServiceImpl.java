@@ -438,7 +438,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
     }
 
     /**
-     * 重算课程已选人数：以 {@code course_selection} 中 {@code status = 1} 的记录数为准。
+     * 重算课程已选人数：以 {@code course_selection} 中在册记录（{@code status IN (1, 2)}）数为准。
      *
      * <p><b>为什么仍需这个兜底</b>：抽签落库、退选、教务代选都会同步 {@code selected_count}，
      * 但任何一次异常中断、人工改库都可能留下偏差；余量完全由该字段推导，
@@ -459,7 +459,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         }
         List<Long> courseIds = courses.stream().map(Course::getId).toList();
 
-        // 2. 一次批量查出全部课程的有效选课记录（SQL 已限定 status = 1、deleted = 0）
+        // 2. 一次批量查出全部课程的在册选课记录（SQL 已限定 status IN (1, 2)、deleted = 0）
         Map<Long, Integer> realCountByCourse = new HashMap<>();
         for (CourseSelection selection : baseMapper.selectValidSelectionsByCourseIds(courseIds)) {
             realCountByCourse.merge(selection.getCourseId(), 1, Integer::sum);

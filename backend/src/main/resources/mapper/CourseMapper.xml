@@ -100,7 +100,9 @@
         SET c.selected_count = (SELECT COUNT(*)
                                 FROM course_selection cs
                                 WHERE cs.course_id = c.id
-                                  AND cs.status = 1
+                                  <!-- 已选人数 = 在册人数：已选课(1) 与 已修完(2) 都占容量。
+                                       只统计 1 会在成绩发布后把人从人数里扣掉，导致教师端人数骤降 -->
+                                  AND cs.status IN (1, 2)
                                   AND cs.deleted = 0),
             c.update_time    = NOW()
         WHERE c.id = #{courseId}

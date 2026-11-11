@@ -241,10 +241,10 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         validateCourseCodeUnique(dto.getCourseCode(), semesterId, dto.getId());
         validateScheduleConflict(dto);
 
-        // 容量不允许小于已选人数
+        // 容量不允许小于已选人数（在册口径：已选课 1 + 已修完 2）
         Long selectedCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, dto.getId())
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         long selected = selectedCount == null ? 0L : selectedCount;
 
         // Service 层自行校验容量非空：Controller 上的 @NotNull 只覆盖经过该 Controller 的请求，
@@ -552,7 +552,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
 
         Long selectedCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, id)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         if (selectedCount != null && selectedCount > 0) {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该课程已有 " + selectedCount + " 名学生选课，请先结课或下架，不能直接删除");
@@ -637,7 +637,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         checkCourseAccess(course);
         return selectionMapper.selectList(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, courseId)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
     }
 
     /**
@@ -902,7 +902,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         Long selectionCount = effectiveSemester != null
                 ? selectionMapper.countBySemester(effectiveSemester)
                 : selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         vo.setSelectionCount(selectionCount);
 
         Long currentCourseCount = baseMapper.selectCount(Wrappers.<Course>lambdaQuery()

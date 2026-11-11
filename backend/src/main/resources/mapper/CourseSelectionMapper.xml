@@ -141,7 +141,8 @@
         SELECT COUNT(*)
         FROM course_selection
         WHERE deleted = 0
-          AND status = 1
+          <!-- 在册人数口径：已选课(1)与已修完(2)都计入，退选(0)不计 -->
+          AND status IN (1, 2)
           AND semester_id = #{semesterId}
     </select>
 
@@ -151,7 +152,8 @@
         sel.student_id       AS studentId
         FROM course_selection sel
         WHERE sel.deleted = 0
-        AND sel.status = 1
+        <!-- 重建缓存用：在册学生包含已选课(1)与已修完(2) -->
+        AND sel.status IN (1, 2)
         AND sel.course_id IN
         <foreach collection="courseIds" item="courseId" open="(" separator="," close=")">
             #{courseId}
