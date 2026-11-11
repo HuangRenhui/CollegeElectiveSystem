@@ -48,14 +48,25 @@ export function inputGrades(data) {
   return request({ url: '/teacher/grades/input', method: 'post', data })
 }
 
-/** 发布课程成绩 */
-export function publishGrades(courseId) {
-  return request({ url: `/teacher/courses/${courseId}/grades/publish`, method: 'post' })
+/**
+ * 发布课程成绩
+ * @param {Array<number>} [studentIds] 指定学生；不传则发布整门课的全部草稿
+ */
+export function publishGrades(courseId, studentIds) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/publish`,
+    method: 'post',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined
+  })
 }
 
-/** 撤回成绩发布（整门课） */
-export function revokeGrades(courseId) {
-  return request({ url: `/teacher/courses/${courseId}/grades/revoke`, method: 'post' })
+/** 撤回成绩发布，支持指定学生；不传则撤回整门课 */
+export function revokeGrades(courseId, studentIds) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/revoke`,
+    method: 'post',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined
+  })
 }
 
 /**
@@ -72,8 +83,8 @@ export function revokeStudentGrade(courseId, gradeId, data) {
 }
 
 /** 成绩更正记录（按时间倒序） */
-export function listGradeChangeLogs(courseId) {
-  return request({ url: `/teacher/courses/${courseId}/grade-change-logs`, method: 'get' })
+export function listGradeChangeLogs(courseId, params) {
+  return request({ url: `/teacher/courses/${courseId}/grade-change-logs`, method: 'get', params })
 }
 
 /** 教师课表 */
@@ -84,10 +95,11 @@ export function getMyTimetable(params) {
 // ============================ Excel 导出 ============================
 
 /** 导出课程成绩单（Excel，含草稿）。responseType 必须为 blob，否则文件损坏。 */
-export function exportCourseGradeSheet(courseId) {
+export function exportCourseGradeSheet(courseId, studentIds) {
   return request({
     url: `/teacher/courses/${courseId}/grade-sheet/export`,
     method: 'get',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined,
     responseType: 'blob'
   })
 }

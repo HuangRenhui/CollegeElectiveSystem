@@ -42,10 +42,11 @@ public interface ExcelExportService {
     /**
      * 导出指定课程的成绩录入单（含草稿）。
      *
-     * @param courseId 课程ID
+     * @param courseId   课程ID
+     * @param studentIds 指定导出的学生ID列表；为空则导出整门课
      * @return Excel 文件字节流
      */
-    byte[] exportCourseGradeSheet(Long courseId);
+    byte[] exportCourseGradeSheet(Long courseId, List<Long> studentIds);
 
     /**
      * 导出指定课程的选课名单。

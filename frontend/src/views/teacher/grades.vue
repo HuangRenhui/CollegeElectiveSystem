@@ -17,37 +17,34 @@
               <span class="grade-header__name">{{ course.courseName || '成绩录入' }}</span>
               <el-tag v-if="course.courseCode" size="small">{{ course.courseCode }}</el-tag>
               <el-tag type="info" effect="plain" size="small">{{ course.credit }} 学分</el-tag>
-              <el-tag type="success" effect="plain" size="small">已选 {{ sheet.length }} 人</el-tag>
             </div>
             <div class="grade-header__actions">
-              <el-button size="small" type="primary" :loading="saving" @click="handleSave">
+              <el-button type="primary" :loading="saving" @click="handleSave">
                 <el-icon><DocumentAdd /></el-icon>保存草稿
               </el-button>
               <el-button
-                size="small"
                 type="success"
                 :loading="publishing"
-                :disabled="!draftCount"
+                :disabled="selectedRows.length ? !selectedDraftCount : !draftCount"
                 @click="handlePublish"
               >
                 <el-icon><Promotion /></el-icon>{{ publishButtonText }}
               </el-button>
               <el-button
-                size="small"
                 type="warning"
                 plain
                 :loading="revoking"
-                :disabled="!publishedCount"
+                :disabled="selectedRows.length ? !selectedPublishedCount : !publishedCount"
                 @click="handleRevoke"
               >
-                撤回发布（{{ publishedCount }} 人）
+                {{ revokeButtonText }}
               </el-button>
               <!-- 导出与发布状态无关：草稿也要能导出，便于线下核对后再发布 -->
-              <el-button size="small" :loading="exporting" :disabled="!sheet.length" @click="handleExport">
-                导出成绩单
+              <el-button :loading="exporting" :disabled="!sheet.length" @click="handleExport">
+                {{ exportButtonText }}
               </el-button>
               <!-- 导出 → Excel 线下修改 → 导回：导入只解析并回填页面，仍需「保存草稿」才落库 -->
-              <el-button size="small" :loading="importing" @click="triggerImport">导入成绩</el-button>
+              <el-button :loading="importing" @click="triggerImport">导入成绩</el-button>
               <input
                 ref="fileInputRef"
                 type="file"
@@ -59,9 +56,9 @@
           </div>
 
           <!-- 第二行：录入单统计 + 筛选工具 -->
-          <div class="grade-header__row">
+          <div class="grade-header__row grade-header__row--sub">
             <div class="grade-header__stats">
-              <span class="grade-header__title">成绩录入单</span>
+              <el-tag type="success" effect="plain" size="small">已选 {{ sheet.length }} 人</el-tag>
               <el-tag type="success" effect="plain" size="small">已发布 {{ publishedCount }}</el-tag>
               <el-tag type="info" effect="plain" size="small">草稿 {{ draftCount }}</el-tag>
               <el-tag v-if="archivedCount" type="warning" effect="plain" size="small">
@@ -87,14 +84,14 @@
               </el-tooltip>
             </div>
             <div class="grade-header__tools">
-              <el-radio-group v-model="statusFilter" size="small">
+              <el-radio-group v-model="statusFilter">
                 <el-radio-button value="ALL">全部</el-radio-button>
                 <el-radio-button value="DRAFT">草稿</el-radio-button>
                 <el-radio-button value="PUBLISHED">已发布</el-radio-button>
               </el-radio-group>
-              <el-input v-model="keyword" placeholder="搜索姓名/学号" clearable size="small" style="width: 170px" />
-              <el-button size="small" @click="fillAllWith">批量填充</el-button>
-              <el-button size="small" link type="primary" @click="openChangeLogs">更正记录</el-button>
+              <el-input v-model="keyword" placeholder="搜索姓名/学号" clearable style="width: 190px" />
+              <el-button @click="fillAllWith">批量填充</el-button>
+              <el-button link type="primary" @click="openChangeLogs">更正记录</el-button>
             </div>
           </div>
         </div>
@@ -107,20 +104,25 @@
         改为由 flex 分配高度后，页面不再滚动，只有表格数据区滚动，表头始终固定。
       -->
       <el-table
+        ref="tableRef"
         :data="pagedSheet"
         class="grade-table"
+        row-key="studentId"
         stripe
         border
         scrollbar-always-on
         height="100%"
         :default-sort="{ prop: 'stuNo', order: 'ascending' }"
         empty-text="暂无学生选课"
+        @selection-change="handleSelectionChange"
       >
-        <el-table-column type="index" label="#" width="56" :index="rowIndex" />
-        <el-table-column prop="stuNo" label="学号" width="120" sortable />
-        <el-table-column prop="studentName" label="姓名" width="100" />
-        <el-table-column prop="className" label="班级" width="110" />
-        <el-table-column label="平时成绩（30%）" width="150">
+        <!-- 勾选行后可对选中学生单独发布 / 撤回 / 导出；不勾选则作用于整门课 -->
+        <el-table-column type="selection" width="44" reserve-selection />
+        <el-table-column type="index" label="#" width="50" :index="rowIndex" />
+        <el-table-column prop="stuNo" label="学号" width="110" sortable />
+        <el-table-column prop="studentName" label="姓名" width="90" />
+        <el-table-column prop="className" label="班级" width="100" />
+        <el-table-column label="平时成绩（30%）" width="136">
           <template #default="{ row }">
             <el-input-number
               v-model="row.usualScore"
@@ -135,7 +137,7 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="期末成绩（70%）" width="150">
+        <el-table-column label="期末成绩（70%）" width="136">
           <template #default="{ row }">
             <el-input-number
               v-model="row.examScore"
@@ -150,27 +152,27 @@
             />
           </template>
         </el-table-column>
-        <el-table-column label="总评" width="80" align="center">
+        <el-table-column label="总评" width="76" align="center">
           <template #default="{ row }">
             <span :style="{ color: scoreColor(calcTotal(row)), fontWeight: 700 }">
               {{ calcTotal(row) ?? '-' }}
             </span>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="84">
           <template #default="{ row }">
             <el-tag :type="gradeStatusTag(row.status)" size="small">
               {{ gradeStatusText(row.status) }}
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="备注" min-width="100">
+        <el-table-column label="备注" min-width="96">
           <template #default="{ row }">
-            <el-input v-model="row.remark" size="small" placeholder="可选" :disabled="isPublished(row)" />
+            <el-input v-model="row.remark" size="small" placeholder="选填" :disabled="isPublished(row)" />
           </template>
         </el-table-column>
         <!-- 单生更正：只撤回该生成绩，其余学生保持已发布 -->
-        <el-table-column label="操作" width="90" align="center" fixed="right">
+        <el-table-column label="操作" width="76" align="center" fixed="right">
           <template #default="{ row }">
             <el-button
               v-if="row.status === 1"
@@ -199,12 +201,28 @@
 
     <!-- 更正记录：成绩更正必须可追溯，这里展示改前/改后分数、原因与操作人 -->
     <el-dialog v-model="changeLogVisible" title="成绩更正记录" width="920px" destroy-on-close>
+      <div class="change-log__filters">
+        <el-select v-model="changeLogType" placeholder="全部类型" clearable style="width: 140px">
+          <el-option label="撤回更正" value="REVOKE" />
+          <el-option label="重新发布" value="PUBLISH" />
+        </el-select>
+        <el-date-picker
+          v-model="changeLogRange"
+          type="daterange"
+          value-format="YYYY-MM-DD"
+          start-placeholder="开始日期"
+          end-placeholder="结束日期"
+          style="width: 260px"
+        />
+        <el-button type="primary" @click="searchChangeLogs">查询</el-button>
+        <el-button @click="resetChangeLogFilters">重置</el-button>
+      </div>
       <el-table
         :data="changeLogs"
         v-loading="changeLogLoading"
         border
         size="small"
-        max-height="460"
+        max-height="420"
         empty-text="暂无更正记录"
       >
         <el-table-column prop="stuNo" label="学号" width="120" />
@@ -225,6 +243,17 @@
         <el-table-column prop="operatorName" label="操作人" width="100" />
         <el-table-column prop="createTime" label="时间" width="170" />
       </el-table>
+      <div class="change-log__pager">
+        <el-pagination
+          v-model:current-page="changeLogPageNum"
+          v-model:page-size="changeLogPageSize"
+          :total="changeLogTotal"
+          :page-sizes="[10, 20, 50]"
+          layout="total, sizes, prev, pager, next"
+          @current-change="loadChangeLogs"
+          @size-change="handleChangeLogSizeChange"
+        />
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -262,6 +291,9 @@ const sheet = ref([])
 const course = ref({})
 const keyword = ref('')
 const fileInputRef = ref(null)
+const tableRef = ref(null)
+/** 勾选的学生行：三个操作按钮据此判断是否只作用于选中学生 */
+const selectedRows = ref([])
 /** 状态筛选：全部 / 草稿 / 已发布（纯前端过滤，不增加接口参数） */
 const statusFilter = ref('ALL')
 
@@ -269,6 +301,11 @@ const statusFilter = ref('ALL')
 const changeLogVisible = ref(false)
 const changeLogLoading = ref(false)
 const changeLogs = ref([])
+const changeLogTotal = ref(0)
+const changeLogPageNum = ref(1)
+const changeLogPageSize = ref(10)
+const changeLogType = ref('')
+const changeLogRange = ref([])
 
 // 分页只影响展示，sheet 始终持有全量数据，切换页不会丢未保存的编辑
 const pageNum = ref(1)
@@ -280,9 +317,20 @@ const publishedCount = computed(() => sheet.value.filter((item) => item.status =
 const archivedCount = computed(() => sheet.value.filter((item) => item.status === 2).length)
 /** 混合状态：正常流程应整门课统一发布，出现混合说明有学生待重新发布（多为单生更正） */
 const mixedStatus = computed(() => draftCount.value > 0 && publishedCount.value > 0)
-/** 已有人发布时按钮改为「发布剩余」，避免教师误以为会重复发布全班 */
-const publishButtonText = computed(() =>
-  mixedStatus.value ? `发布剩余 ${draftCount.value} 人` : `发布成绩（${draftCount.value} 人）`
+/** 已有人发布时按钮改为「发布剩余」，避免教师误以为会重复发布全班；有勾选时只发布选中学生 */
+const publishButtonText = computed(() => {
+  if (selectedRows.value.length) return `发布选中 ${selectedDraftCount.value} 人`
+  return mixedStatus.value ? `发布剩余 ${draftCount.value} 人` : `发布成绩（${draftCount.value} 人）`
+})
+const selectedDraftCount = computed(() => selectedRows.value.filter((item) => item.status === 0).length)
+const selectedPublishedCount = computed(() => selectedRows.value.filter((item) => item.status === 1).length)
+const revokeButtonText = computed(() =>
+  selectedRows.value.length
+    ? `撤回选中 ${selectedPublishedCount.value} 人`
+    : `撤回发布（${publishedCount.value} 人）`
+)
+const exportButtonText = computed(() =>
+  selectedRows.value.length ? `导出选中 ${selectedRows.value.length} 人` : '导出成绩单'
 )
 
 const filteredSheet = computed(() => {
@@ -346,19 +394,37 @@ async function loadSheet() {
     sheet.value = []
   } finally {
     loading.value = false
+    // 刷新后原有勾选已失效，一并清空，避免按钮仍按旧选择统计
+    clearSelection()
   }
+}
+
+/** 表格勾选变化：缓存选中行，供发布 / 撤回 / 导出判断作用范围 */
+function handleSelectionChange(rows) {
+  selectedRows.value = rows
+}
+
+function selectedStudentIds() {
+  return selectedRows.value.map((row) => row.studentId).filter((id) => id != null)
+}
+
+function clearSelection() {
+  tableRef.value?.clearSelection()
+  selectedRows.value = []
 }
 
 function isPublished(row) {
   return row.status === 1 || row.status === 2
 }
 
-/** 导出本课程成绩单（含草稿），便于线下核对后再发布 */
+/** 导出本课程成绩单（含草稿），勾选学生时只导出选中范围 */
 async function handleExport() {
+  const ids = selectedStudentIds()
   exporting.value = true
   try {
-    const response = await exportCourseGradeSheet(courseId)
-    downloadBlob(response, '课程成绩单.xlsx')
+    const response = await exportCourseGradeSheet(courseId, ids)
+    downloadBlob(response, ids.length ? `课程成绩单-${ids.length}人.xlsx` : '课程成绩单.xlsx')
+    ElMessage.success('成绩单已导出，请查看浏览器下载')
   } catch {
     // 错误已由请求拦截器提示
   } finally {
@@ -490,11 +556,14 @@ async function handleSave() {
 }
 
 async function handlePublish() {
-  const count = draftCount.value
-  // 已有人发布时明确告知「只发剩余」，否则教师会以为要重发全班
-  const scope = publishedCount.value
-    ? `本次只发布剩余 ${count} 名学生的成绩，已发布的 ${publishedCount.value} 人不受影响。`
-    : `本次将发布全部 ${count} 名学生的成绩。`
+  const ids = selectedStudentIds()
+  const count = ids.length ? selectedDraftCount.value : draftCount.value
+  // 勾选学生时只发布选中范围；整门课发布时提示「只发剩余」，避免教师以为要重发全班
+  const scope = ids.length
+    ? `本次只发布选中的 ${count} 名学生的成绩，其余学生不受影响。`
+    : publishedCount.value
+      ? `本次只发布剩余 ${count} 名学生的成绩，已发布的 ${publishedCount.value} 人不受影响。`
+      : `本次将发布全部 ${count} 名学生的成绩。`
   const confirmed = await ElMessageBox.confirm(
     `${scope}发布后学生即可查看，且无法直接修改（需先撤回）。确定发布吗？`,
     '发布确认',
@@ -504,7 +573,7 @@ async function handlePublish() {
 
   publishing.value = true
   try {
-    await publishGrades(courseId)
+    await publishGrades(courseId, ids.length ? ids : undefined)
     ElMessage.success(`已发布 ${count} 名学生的成绩`)
     await loadSheet()
   } finally {
@@ -513,9 +582,11 @@ async function handlePublish() {
 }
 
 async function handleRevoke() {
-  const count = publishedCount.value
+  const ids = selectedStudentIds()
+  const count = ids.length ? selectedPublishedCount.value : publishedCount.value
+  const scope = ids.length ? `选中的 ${count} 名学生` : '本课程已发布的学生'
   const confirmed = await ElMessageBox.confirm(
-    `将撤回本课程已发布的 ${count} 名学生成绩（整门课），撤回后学生无法查看、成绩变为草稿。` +
+    `将撤回${scope}成绩，撤回后学生无法查看、成绩变为草稿。` +
       '若只想修改个别学生，请用行内「更正」。确定撤回吗？',
     '撤回确认',
     { type: 'warning' }
@@ -524,7 +595,7 @@ async function handleRevoke() {
 
   revoking.value = true
   try {
-    await revokeGrades(courseId)
+    await revokeGrades(courseId, ids.length ? ids : undefined)
     ElMessage.success(`已撤回 ${count} 名学生的成绩`)
     await loadSheet()
   } finally {
@@ -563,44 +634,83 @@ async function handleRevokeOne(row) {
   }
 }
 
-/** 打开更正记录（成绩更正的追溯依据） */
-async function openChangeLogs() {
-  changeLogVisible.value = true
+/** 加载更正记录当前页（类型/时间筛选由后端处理，避免前端全量拉取） */
+async function loadChangeLogs() {
   changeLogLoading.value = true
   try {
-    const { data } = await listGradeChangeLogs(courseId)
-    changeLogs.value = data || []
+    const { data } = await listGradeChangeLogs(courseId, {
+      pageNum: changeLogPageNum.value,
+      pageSize: changeLogPageSize.value,
+      changeType: changeLogType.value || undefined,
+      startTime: changeLogRange.value?.[0] ? `${changeLogRange.value[0]} 00:00:00` : undefined,
+      endTime: changeLogRange.value?.[1] ? `${changeLogRange.value[1]} 23:59:59` : undefined
+    })
+    changeLogs.value = data?.records || []
+    changeLogTotal.value = Number(data?.total || 0)
   } catch {
     changeLogs.value = []
+    changeLogTotal.value = 0
   } finally {
     changeLogLoading.value = false
   }
 }
+
+function searchChangeLogs() {
+  changeLogPageNum.value = 1
+  loadChangeLogs()
+}
+
+function resetChangeLogFilters() {
+  changeLogType.value = ''
+  changeLogRange.value = []
+  changeLogPageNum.value = 1
+  loadChangeLogs()
+}
+
+function handleChangeLogSizeChange() {
+  changeLogPageNum.value = 1
+  loadChangeLogs()
+}
+
+/** 打开更正记录（成绩更正的追溯依据） */
+async function openChangeLogs() {
+  changeLogVisible.value = true
+  changeLogType.value = ''
+  changeLogRange.value = []
+  changeLogPageNum.value = 1
+  await loadChangeLogs()
+}
 </script>
 
 <style lang="scss" scoped>
-/* 卡片头部两行：课程/操作 + 统计/筛选。压缩默认内边距，把高度让给表格 */
+/* 头部留出呼吸感：加宽内边距与行间距，两行之间用分隔线断开 */
 .main-card {
   :deep(.el-card__header) {
-    padding: 10px 16px;
+    padding: 14px 20px;
   }
 
   :deep(.el-card__body) {
-    padding: 8px 16px 0;
+    padding: 12px 20px 0;
   }
 }
 
 .grade-header {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 
   &__row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 16px;
     flex-wrap: wrap;
+  }
+
+  /* 第二行（统计 + 筛选）与主操作行之间留白并加分隔线 */
+  &__row--sub {
+    padding-top: 12px;
+    border-top: 1px solid var(--el-border-color-lighter);
   }
 
   &__course,
@@ -609,7 +719,7 @@ async function openChangeLogs() {
   &__tools {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
     flex-wrap: wrap;
     min-width: 0;
   }
@@ -621,12 +731,6 @@ async function openChangeLogs() {
 
   &__name {
     font-size: 15px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  &__title {
-    font-size: 14px;
     font-weight: 600;
     white-space: nowrap;
   }
@@ -673,5 +777,19 @@ async function openChangeLogs() {
 /* 分页贴底，收窄上下留白 */
 .pagination-wrapper {
   padding: 6px 0 8px;
+}
+
+/* 更正记录弹窗：筛选条与分页条 */
+.change-log__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.change-log__pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
 }
 </style>

@@ -10,6 +10,36 @@
         LEFT JOIN semester se ON se.id = g.semester_id AND se.deleted = 0
     </sql>
 
+    <select id="selectGradeSheetByCourse" resultType="com.college.elective.entity.CourseGrade">
+        SELECT
+        g.id,
+        sel.id AS selection_id,
+        sel.student_id AS student_id,
+        sel.course_id AS course_id,
+        COALESCE(g.semester_id, sel.semester_id) AS semester_id,
+        g.usual_score, g.exam_score, g.total_score, g.grade_point, g.is_pass,
+        COALESCE(g.status, 0) AS status,
+        g.input_by, g.input_time, g.publish_time, g.remark, g.create_time, g.update_time,
+        su.real_name AS studentName,
+        st.stu_no AS stuNo,
+        st.class_name AS className,
+        c.course_code AS courseCode,
+        c.course_name AS courseName,
+        c.credit AS credit,
+        se.semester_name AS semesterName
+        FROM course_selection sel
+        INNER JOIN student st ON st.id = sel.student_id AND st.deleted = 0
+        INNER JOIN sys_user su ON su.id = st.user_id AND su.deleted = 0
+        INNER JOIN course c ON c.id = sel.course_id AND c.deleted = 0
+        LEFT JOIN course_grade g ON g.selection_id = sel.id AND g.deleted = 0
+        LEFT JOIN semester se ON se.id = COALESCE(g.semester_id, sel.semester_id) AND se.deleted = 0
+        WHERE sel.deleted = 0
+        AND sel.course_id = #{courseId}
+        AND sel.status IN (1, 2)
+        ORDER BY st.stu_no ASC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectGradePage" resultType="com.college.elective.entity.CourseGrade">
         SELECT g.id, g.selection_id, g.student_id, g.course_id, g.semester_id,
         g.usual_score, g.exam_score, g.total_score, g.grade_point, g.is_pass, g.status,

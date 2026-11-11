@@ -42,10 +42,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Excel 报表导出服务实现。
@@ -195,16 +197,25 @@ public class ExcelExportServiceImpl implements ExcelExportService {
      * 也是为了让 {@code listCourseGradeSheet} 内部的<b>教师归属校验</b>能被执行——
      * 教师只能导出自己的课程，该校验位于下游 Service 而非此处。</p>
      *
-     * @param courseId 课程ID
+     * @param courseId   课程ID
+     * @param studentIds 指定导出的学生ID列表；为空则导出整门课
      * @return xlsx 文件字节流
      */
     @Override
-    public byte[] exportCourseGradeSheet(Long courseId) {
+    public byte[] exportCourseGradeSheet(Long courseId, List<Long> studentIds) {
         Course course = courseMapper.selectCourseDetail(courseId);
         BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
 
-        log.info("[Excel导出] 课程成绩单 courseId={}", courseId);
+        log.info("[Excel导出] 课程成绩单 courseId={}, 指定学生数={}", courseId,
+            studentIds == null ? 0 : studentIds.size());
         List<CourseGrade> grades = gradeService.listCourseGradeSheet(courseId);
+        // 指定学生时只导出选中范围，未指定则导出整门课
+        if (studentIds != null && !studentIds.isEmpty()) {
+            Set<Long> scopedIds = new HashSet<>(studentIds);
+            grades = grades.stream()
+                .filter(g -> scopedIds.contains(g.getStudentId()))
+                .toList();
+        }
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             ExcelWriter writer = ExcelUtil.getBigWriter();
@@ -273,7 +284,7 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         // 直接用 selectList（listCourseStudents）取记录，这三列在导出文件里会是空的。
         // pageCourseStudents 内部已做教师归属校验，无需在此重复。
         List<CourseSelection> selections = selectionService
-            .pageCourseStudents(courseId, 1L, (long) MAX_EXPORT_ROWS, null)
+            .pageCourseStudents(courseId, 1L, (long) MAX_EXPORT_ROWS, null, null, null)
             .getRecords();
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {

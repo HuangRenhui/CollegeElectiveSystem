@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="search-bar">
-      <el-select v-model="semesterId" placeholder="选择学期" clearable style="width: 230px" @change="loadData">
+      <el-select v-model="semesterId" placeholder="选择学期" style="width: 230px" @change="loadData">
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
       <el-button type="primary" @click="loadData">刷新课表</el-button>
@@ -63,10 +63,9 @@ onMounted(async () => {
   try {
     const { data } = await listSemesterOptions()
     semesters.value = data || []
-    const currentSemester = (data || []).find((item) => item.isCurrent === 1)
-    if (currentSemester) {
-      semesterId.value = currentSemester.id
-    }
+    // 默认选中当前学期；未设置当前学期时退回列表首项（后端按当前学期优先、开学时间倒序返回）
+    const currentSemester = semesters.value.find((item) => item.isCurrent === 1)
+    semesterId.value = currentSemester?.id ?? semesters.value[0]?.id ?? null
   } catch {
     semesters.value = []
   }

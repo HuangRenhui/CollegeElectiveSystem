@@ -52,13 +52,15 @@ public class TeacherCourseController {
     public Result<PageResult<Course>> myCourses(
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "20") Long pageSize,
-            @RequestParam(required = false) Long semesterId) {
+            @RequestParam(required = false) Long semesterId,
+            @RequestParam(required = false) String courseType) {
         Long teacherId = SecurityUtils.requireTeacherId();
         CourseQueryDTO query = new CourseQueryDTO();
         query.setPageNum(pageNum);
         query.setPageSize(pageSize);
         query.setTeacherId(teacherId);
         query.setSemesterId(semesterId);
+        query.setCourseType(courseType);
         return Result.success(courseService.pageCourses(query));
     }
 
@@ -107,8 +109,11 @@ public class TeacherCourseController {
             @PathVariable Long courseId,
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "50") Long pageSize,
-            @RequestParam(required = false) String keyword) {
-        return Result.success(selectionService.pageCourseStudents(courseId, pageNum, pageSize, keyword));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) Boolean scoreEntered) {
+        return Result.success(selectionService.pageCourseStudents(
+            courseId, pageNum, pageSize, keyword, status, scoreEntered));
     }
 
     @Operation(summary = "查询课程名单（选课记录）")
@@ -131,19 +136,21 @@ public class TeacherCourseController {
         return Result.success("成绩已保存为草稿", null);
     }
 
-    @Operation(summary = "发布课程成绩")
+    @Operation(summary = "发布课程成绩", description = "支持指定学生：传 studentIds 只发布这些学生，不传则发布整门课的全部草稿")
     @OperationLog(module = "成绩管理", operation = "发布成绩")
     @PostMapping("/courses/{courseId}/grades/publish")
-    public Result<Void> publishGrades(@PathVariable Long courseId) {
-        gradeService.publishGrades(courseId);
+    public Result<Void> publishGrades(@PathVariable Long courseId,
+                                      @RequestParam(required = false) List<Long> studentIds) {
+        gradeService.publishGrades(courseId, studentIds);
         return Result.success("成绩发布成功", null);
     }
 
-    @Operation(summary = "撤回成绩发布（整门课）")
+    @Operation(summary = "撤回成绩发布", description = "支持指定学生：传 studentIds 只撤回这些学生，不传则撤回整门课")
     @OperationLog(module = "成绩管理", operation = "撤回成绩")
     @PostMapping("/courses/{courseId}/grades/revoke")
-    public Result<Void> revokeGrades(@PathVariable Long courseId) {
-        gradeService.revokeGrades(courseId);
+    public Result<Void> revokeGrades(@PathVariable Long courseId,
+                                     @RequestParam(required = false) List<Long> studentIds) {
+        gradeService.revokeGrades(courseId, studentIds);
         return Result.success("成绩发布已撤回", null);
     }
 
@@ -158,10 +165,17 @@ public class TeacherCourseController {
         return Result.success("已撤回该生成绩，更正后请重新发布", null);
     }
 
-    @Operation(summary = "成绩更正记录", description = "按时间倒序返回本课程的更正留痕")
+    @Operation(summary = "成绩更正记录", description = "按时间倒序分页返回本课程的更正留痕，支持类型与时间范围筛选")
     @GetMapping("/courses/{courseId}/grade-change-logs")
-    public Result<List<GradeChangeLogVO>> gradeChangeLogs(@PathVariable Long courseId) {
-        return Result.success(gradeService.listGradeChangeLogs(courseId));
+    public Result<PageResult<GradeChangeLogVO>> gradeChangeLogs(
+            @PathVariable Long courseId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String changeType,
+            @RequestParam(required = false) String startTime,
+            @RequestParam(required = false) String endTime) {
+        return Result.success(gradeService.listGradeChangeLogs(
+            courseId, pageNum, pageSize, changeType, startTime, endTime));
     }
 
     @Operation(summary = "教师课表")

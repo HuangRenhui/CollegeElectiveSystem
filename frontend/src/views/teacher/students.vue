@@ -3,16 +3,18 @@
     <el-card shadow="never">
       <template #header>
         <div class="card-header">
-          <div>
-            <el-page-header @back="$router.push('/teacher/workbench')">
-              <template #content>
-                <span style="font-size: 15px; font-weight: 600">课程学生名单</span>
-              </template>
-            </el-page-header>
-          </div>
-          <div>
-            <el-input v-model="query.keyword" placeholder="搜索姓名/学号" clearable size="small" style="width: 200px" @keyup.enter="loadData" />
-            <el-button type="primary" size="small" style="margin-left: 8px" @click="loadData">查询</el-button>
+          <div class="card-header__left">
+            <el-page-header @back="$router.push('/teacher/workbench')" />
+            <el-input v-model="query.keyword" placeholder="搜索姓名/学号" clearable size="small" style="width: 200px" @keyup.enter="handleSearch" />
+            <el-select v-model="query.status" placeholder="状态" clearable size="small" style="width: 110px" @change="handleSearch">
+              <el-option v-for="item in SELECTION_STATUS_OPTIONS" :key="item.value" v-bind="item" />
+            </el-select>
+            <el-select v-model="query.scoreEntered" placeholder="成绩" clearable size="small" style="width: 110px" @change="handleSearch">
+              <el-option label="已录入" :value="true" />
+              <el-option label="未录入" :value="false" />
+            </el-select>
+            <el-button type="primary" size="small" @click="handleSearch">查询</el-button>
+            <el-button size="small" @click="handleReset">重置</el-button>
             <!-- 导出的是完整名单，不受上方关键字筛选影响 -->
             <el-button size="small" :loading="exporting" @click="handleExport">导出名单</el-button>
           </div>
@@ -72,7 +74,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { listCourseStudents, exportCourseSelections } from '@/api/teacher'
-import { selectionStatusText, selectionStatusTag, scoreColor } from '@/utils/dict'
+import { selectionStatusText, selectionStatusTag, scoreColor, SELECTION_STATUS_OPTIONS } from '@/utils/dict'
 import { downloadBlob } from '@/utils/download'
 
 defineOptions({ name: 'TeacherStudents' })
@@ -85,9 +87,23 @@ const exporting = ref(false)
 const list = ref([])
 const total = ref(0)
 
-const query = reactive({ pageNum: 1, pageSize: 20, keyword: '' })
+const query = reactive({ pageNum: 1, pageSize: 20, keyword: '', status: null, scoreEntered: null })
 
 onMounted(loadData)
+
+/** 筛选条件变化后回到第一页，避免停留在超出结果范围的页码 */
+function handleSearch() {
+  query.pageNum = 1
+  loadData()
+}
+
+/** 清空全部筛选条件后重新查询 */
+function handleReset() {
+  query.keyword = ''
+  query.status = null
+  query.scoreEntered = null
+  handleSearch()
+}
 
 async function loadData() {
   loading.value = true
@@ -118,6 +134,14 @@ async function handleExport() {
 </script>
 
 <style scoped>
+/* 返回键与筛选操作并排靠左，整行不再分列两端 */
+.card-header__left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* 表格吃满卡片剩余高度，表头固定，滚动条只出现在表格内部 */
 .page-container .students-table {
   flex: 1 1 auto;

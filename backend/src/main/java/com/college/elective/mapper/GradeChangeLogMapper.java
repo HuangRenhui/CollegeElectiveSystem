@@ -1,12 +1,11 @@
 package com.college.elective.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.college.elective.entity.GradeChangeLog;
 import com.college.elective.vo.GradeChangeLogVO;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
-
-import java.util.List;
 
 /**
  * 成绩更正记录 Mapper。
@@ -15,15 +14,21 @@ import java.util.List;
 public interface GradeChangeLogMapper extends BaseMapper<GradeChangeLog> {
 
     /**
-     * 按课程查询更正记录（含学号、姓名），按时间倒序。
+     * 分页查询某门课的更正记录（含学号、姓名），按时间倒序。
      *
-     * <p>在 SQL 里关联学生与用户表，避免 Service 层对每条记录再查一次
-     * （一页 200 条就是 400 次额外查询）。</p>
+     * <p>在 SQL 里关联学生与用户表，避免 Service 层对每条记录再查一次；
+     * 学生档案被逻辑删除时仍要能显示历史记录，故用 LEFT JOIN。</p>
      *
-     * @param courseId 课程ID
-     * @param limit    返回条数上限
-     * @return 更正记录列表
+     * @param page       分页参数
+     * @param courseId   课程ID
+     * @param changeType 变更类型（REVOKE / PUBLISH），为空不过滤
+     * @param startTime  起始时间（含），为空不过滤
+     * @param endTime    结束时间（含），为空不过滤
+     * @return 分页的更正记录
      */
-    List<GradeChangeLogVO> selectByCourse(@Param("courseId") Long courseId,
-                                          @Param("limit") int limit);
+    IPage<GradeChangeLogVO> selectPageByCourse(IPage<GradeChangeLogVO> page,
+                                               @Param("courseId") Long courseId,
+                                               @Param("changeType") String changeType,
+                                               @Param("startTime") String startTime,
+                                               @Param("endTime") String endTime);
 }

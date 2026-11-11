@@ -4,7 +4,6 @@
       <el-select v-model="semesterId" placeholder="选择学期（不选则查看全部）" clearable style="width: 260px" @change="loadData">
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
-      <el-button type="primary" @click="loadData">查询</el-button>
       <!-- 导出与当前筛选的学期保持一致：选了学期就导出该学期，未选则导出全部 -->
       <el-button
         :loading="exporting"
@@ -137,6 +136,9 @@ onMounted(async () => {
   try {
     const { data } = await listSemesterOptions()
     semesters.value = data || []
+    // 默认选中当前学期；未设置当前学期时退回列表首项（后端按当前学期优先、开学时间倒序返回）
+    const currentSemester = semesters.value.find((item) => item.isCurrent === 1)
+    semesterId.value = currentSemester?.id ?? semesters.value[0]?.id ?? null
   } catch {
     semesters.value = []
   }

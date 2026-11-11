@@ -50,11 +50,12 @@ public class ExcelExportController {
         return toResponse(data, "成绩单-" + LocalDateTime.now().format(FILE_TS) + ".xlsx");
     }
 
-    @Operation(summary = "导出课程成绩单", description = "教师端：导出指定课程的成绩录入单（含草稿）")
+    @Operation(summary = "导出课程成绩单", description = "教师端：导出指定课程的成绩录入单（含草稿）；传 studentIds 可只导出指定学生")
     @OperationLog(module = "报表导出", operation = "导出课程成绩单")
     @GetMapping("/teacher/courses/{courseId}/grade-sheet/export")
-    public ResponseEntity<byte[]> exportCourseGrades(@PathVariable Long courseId) {
-        byte[] data = excelExportService.exportCourseGradeSheet(courseId);
+    public ResponseEntity<byte[]> exportCourseGrades(@PathVariable Long courseId,
+                                                     @RequestParam(required = false) List<Long> studentIds) {
+        byte[] data = excelExportService.exportCourseGradeSheet(courseId, studentIds);
         return toResponse(data, "课程成绩单-" + courseId + "-" + LocalDateTime.now().format(FILE_TS) + ".xlsx");
     }
 

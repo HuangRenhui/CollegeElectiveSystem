@@ -48,9 +48,10 @@ public interface CourseGradeService extends IService<CourseGrade> {
      *
      * <p>发布前需校验是否仍有学生未录入总评成绩；发布后同步更新选课记录状态。</p>
      *
-     * @param courseId 课程ID
+     * @param courseId   课程ID
+     * @param studentIds 指定发布的学生ID列表；为空则发布整门课的全部草稿
      */
-    void publishGrades(Long courseId);
+    void publishGrades(Long courseId, List<Long> studentIds);
 
     /**
      * 撤回成绩发布（改回草稿状态）。
@@ -59,9 +60,10 @@ public interface CourseGradeService extends IService<CourseGrade> {
      * 若只想修改个别学生，请用 {@link #revokeStudentGrade(Long, Long, String)}，
      * 避免全班成绩在撤回窗口期集体消失。</p>
      *
-     * @param courseId 课程ID
+     * @param courseId   课程ID
+     * @param studentIds 指定撤回的学生ID列表；为空则撤回整门课
      */
-    void revokeGrades(Long courseId);
+    void revokeGrades(Long courseId, List<Long> studentIds);
 
     /**
      * 单个学生的成绩更正（已发布 → 草稿，仅影响该生）。
@@ -81,12 +83,18 @@ public interface CourseGradeService extends IService<CourseGrade> {
     void revokeStudentGrade(Long courseId, Long gradeId, String reason);
 
     /**
-     * 查询某门课的成绩更正记录（按时间倒序）。
+     * 分页查询某门课的成绩更正记录（按时间倒序），支持类型与时间范围筛选。
      *
-     * @param courseId 课程ID
-     * @return 更正记录列表（含学号、姓名），无记录时返回空列表
+     * @param courseId   课程ID
+     * @param pageNum    页码
+     * @param pageSize   每页条数
+     * @param changeType 变更类型（REVOKE / PUBLISH），为空不过滤
+     * @param startTime  起始时间（含），格式 yyyy-MM-dd HH:mm:ss，为空不过滤
+     * @param endTime    结束时间（含），格式 yyyy-MM-dd HH:mm:ss，为空不过滤
+     * @return 分页结果（含学号、姓名），无记录时返回空页
      */
-    List<GradeChangeLogVO> listGradeChangeLogs(Long courseId);
+    PageResult<GradeChangeLogVO> listGradeChangeLogs(Long courseId, int pageNum, int pageSize,
+                                                     String changeType, String startTime, String endTime);
 
     /**
      * 分页查询成绩。
