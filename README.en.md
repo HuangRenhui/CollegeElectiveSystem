@@ -488,7 +488,7 @@ backend APIs — no additional service needs to be deployed.
 | --- | --- |
 | Pending Evaluations (home) | Card list, reviewed counter, semester filter |
 | Write Evaluation | Four-dimension star rating (half-star), quick tags, anonymous toggle, confirmation |
-| My Evaluations | Edit and withdraw submitted evaluations |
+| My Evaluations | Edit submitted evaluations within the review window (withdrawal is not supported) |
 | Course Evaluations | Average score, four-dimension bars, anonymous details (infinite scroll) |
 | Evaluation Trends | Radar chart of the four dimensions + per-semester line chart (hand-drawn on Canvas, no third-party library) |
 | Public Notices | Notice list with unread dots, "unread only" and "mark all read"; tap to expand |
