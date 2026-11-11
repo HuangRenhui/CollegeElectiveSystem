@@ -83,12 +83,10 @@ Page({
     try {
       const result = await reviewApi.listCourseReviews(courseId, { pageNum, pageSize })
       const records = (result && result.records) || []
-      // 匿名评价统一展示为「匿名同学」
+      // 姓名一律隐藏：无论提交时是否匿名，统一展示为「匿名同学」
       const formatted = records.map((item) => ({
         ...item,
-        displayName: item.anonymous === 1
-          ? '匿名同学'
-          : dict.maskName(item.studentName),
+        displayName: '匿名同学',
         averageScore: dict.averageScore(item)
       }))
 

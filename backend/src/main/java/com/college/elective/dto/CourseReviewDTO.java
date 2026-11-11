@@ -55,8 +55,8 @@ public class CourseReviewDTO implements Serializable {
     @DecimalMax(value = "5", message = "评分不能高于 5 分")
     private BigDecimal scoreGain;
 
-    @Schema(description = "文字评价：5-500 字")
-    @Size(min = 5, max = 500, message = "文字评价需 5-500 字")
+    @Schema(description = "文字评价：选填，填写后 5-500 字")
+    @Size(max = 500, message = "文字评价不能超过 500 字")
     private String content;
 
     @Schema(description = "是否匿名：0-实名 1-匿名，默认匿名")

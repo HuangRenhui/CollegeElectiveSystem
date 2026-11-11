@@ -1,6 +1,7 @@
 const app = getApp()
 const reviewApi = require('../../../api/review')
 const commonApi = require('../../../api/common')
+const reviewWindow = require('../../../utils/reviewWindow')
 const share = require('../../../utils/share')
 
 Page({
@@ -62,7 +63,12 @@ Page({
     const params = this.data.semesterId ? { semesterId: this.data.semesterId } : {}
     try {
       const list = (await reviewApi.listPendingReviews(params)) || []
-      this.setData({ pendingList: list })
+      // 与 Web 端一致：评价窗口外禁用「去评价」，避免点进表单才被后端拒绝
+      const pendingList = list.map((item) => ({
+        ...item,
+        canReview: reviewWindow.isReviewOpenByName(this.data.semesters, item.semesterName)
+      }))
+      this.setData({ pendingList })
     } catch (err) {
       this.setData({ pendingList: [] })
     }
@@ -91,7 +97,11 @@ Page({
 
   /** 去评价 */
   goForm(e) {
-    const { courseId, courseName } = e.currentTarget.dataset
+    const { courseId, courseName, canReview } = e.currentTarget.dataset
+    if (!canReview) {
+      wx.showToast({ title: '当前不在评价开放时间内', icon: 'none' })
+      return
+    }
     wx.navigateTo({
       url: `/pages/review/form/index?courseId=${courseId}&courseName=${encodeURIComponent(courseName || '')}`
     })

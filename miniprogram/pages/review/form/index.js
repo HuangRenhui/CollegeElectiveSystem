@@ -184,8 +184,9 @@ Page({
       return
     }
 
+    // 前端预校验：与后端 6004 的规则对齐。文字评价选填，填写后（trim）需 5-500 字
     const trimmed = (content || '').trim()
-    if (trimmed.length < 5) {
+    if (trimmed && trimmed.length < 5) {
       wx.showToast({ title: '文字评价至少 5 个字', icon: 'none' })
       return
     }
@@ -197,7 +198,7 @@ Page({
     const isEdit = !!this.data.reviewId
     const confirmed = await this.confirm(
       isEdit ? '确认更新评价？' : '确认提交评价？',
-      '提交后管理员公开前仍可修改'
+      '提交后不可撤回，评价开放时间内仍可修改'
     )
     if (!confirmed) return
 

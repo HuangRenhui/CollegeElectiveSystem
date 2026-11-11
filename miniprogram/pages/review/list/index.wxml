@@ -74,9 +74,10 @@
           看看评价
         </view>
         <view
-          class="btn btn--primary course__btn"
+          class="btn {{item.canReview ? 'btn--primary' : 'btn--disabled'}} course__btn"
           data-course-id="{{item.courseId}}"
           data-course-name="{{item.courseName}}"
+          data-can-review="{{item.canReview}}"
           bindtap="goForm"
         >
           去评价

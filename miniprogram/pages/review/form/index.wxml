@@ -60,7 +60,7 @@
       <textarea
         class="textarea"
         value="{{content}}"
-        placeholder="可从教学内容、方法、态度与收获等方面填写"
+        placeholder="可从教学内容、方法、态度与收获等方面填写（选填，5-500 字）"
         placeholder-class="textarea__placeholder"
         maxlength="{{maxLength}}"
         bindinput="onContentInput"

@@ -4,24 +4,6 @@
  * 小程序侧只保留实际用到的部分，避免无用代码占用包体积。
  */
 
-// ---------------------------- 评价状态 ----------------------------
-const REVIEW_STATUS_MAP = {
-  0: { text: '草稿', theme: 'info' },
-  1: { text: '已提交', theme: 'warning' },
-  2: { text: '已公开', theme: 'success' },
-  3: { text: '已隐藏', theme: 'danger' }
-}
-
-function reviewStatusText(value) {
-  const item = REVIEW_STATUS_MAP[value]
-  return item ? item.text : '-'
-}
-
-function reviewStatusTheme(value) {
-  const item = REVIEW_STATUS_MAP[value]
-  return item ? item.theme : 'info'
-}
-
 // ---------------------------- 评价维度 ----------------------------
 /** 四维评分定义，与后端 Constants.REVIEW_DIMENSION_COUNT 对应 */
 const REVIEW_DIMENSIONS = [
@@ -55,15 +37,6 @@ function scoreTheme(score) {
   if (value >= 3.5) return 'primary'
   if (value >= 2.5) return 'warning'
   return 'danger'
-}
-
-/** 匿名展示名：张*远 */
-function maskName(name) {
-  if (!name) return '匿名同学'
-  const chars = String(name)
-  if (chars.length <= 1) return chars + '*'
-  if (chars.length === 2) return chars[0] + '*'
-  return chars[0] + '*'.repeat(chars.length - 2) + chars[chars.length - 1]
 }
 
 // ---------------------------- 选课 / 成绩 ----------------------------
@@ -147,14 +120,10 @@ const SCENE_TIPS = {
 }
 
 module.exports = {
-  REVIEW_STATUS_MAP,
-  reviewStatusText,
-  reviewStatusTheme,
   REVIEW_DIMENSIONS,
   REVIEW_QUICK_TAGS,
   averageScore,
   scoreTheme,
-  maskName,
   SELECTION_STATUS_MAP,
   selectionStatusText,
   GRADE_STATUS_MAP,

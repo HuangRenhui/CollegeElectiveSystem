@@ -306,38 +306,6 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return review == null ? null : toVO(review, true);
     }
 
-    /**
-     * 学生撤回自己提交的评价。
-     *
-     * <p>限制：只能撤回自己的、且未被管理员隐藏的评价。
-     * 已隐藏的评价不允许再改动，否则学生可以「撤回—重填」来绕过管理员的处理结果。</p>
-     *
-     * <p><b>这里是物理删除</b>：{@code CourseReview} 未继承 {@code BaseEntity}
-     * （没有 {@code deleted} 字段），因此 {@code removeById} 执行真实 DELETE，
-     * {@code selection_id} 唯一索引随之释放，学生才能重新提交该课程的评价。
-     * 若改成逻辑删除，唯一索引仍被占用，重新提交会撞唯一键。</p>
-     *
-     * @param id 评价ID
-     */
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteMyReview(Long id) {
-        Long studentId = SecurityUtils.requireStudentId();
-        CourseReview review = getById(id);
-        BusinessException.throwIf(review == null, ResultCode.REVIEW_NOT_FOUND);
-        BusinessException.throwIf(!Objects.equals(review.getStudentId(), studentId),
-                ResultCode.FORBIDDEN, "无权撤回他人的评价");
-        BusinessException.throwIf(Constants.REVIEW_STATUS_HIDDEN.equals(review.getStatus()),
-                ResultCode.REVIEW_HIDDEN);
-
-        // 物理删除：CourseReview 未继承 BaseEntity（无 @TableLogic 的 deleted 字段），
-        // 因此 removeById 执行真实 DELETE，selection_id 唯一索引随之释放，
-        // 学生撤回后可重新提交该课程的评价
-        removeById(id);
-        log.info("学生撤回课程评价: studentId={}, reviewId={}, courseId={}",
-                studentId, id, review.getCourseId());
-    }
-
     // ============================ 课程维度查询 ============================
 
     /**
@@ -356,14 +324,16 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
     }
 
     /**
-     * 分页查询某课程的公开评价（学生/教师可见）。
+     * 分页查询某课程的评价明细（学生可见）。
      *
-     * <p>只返回 {@code status=PUBLISHED} 的评价：已提交但未被管理员公开的评价
-     * 对外不可见，避免未审核内容直接展示。</p>
+     * <p>可见条件有三个：评价已被管理员公开（{@code status=PUBLISHED}）、
+     * 该课程的评教窗口已结束、<b>本人已提交该课程的评价</b>。
+     * 评教进行中不开放明细，避免学生看到他人评分后影响本轮评教结果；
+     * 「先评后看」则避免未参与评教的学生直接搭便车查看他人评价。</p>
      *
      * <p>排序为「评分高的在前 → 提交时间新的在前」，让有价值的长评更容易被看到。
-     * 此处一律匿名（{@code keepOwn=false}），即使是学生本人查看列表也不例外，
-     * 与他人看到的完全一致。</p>
+     * <b>姓名一律隐藏</b>：即使学生提交时未勾选匿名，也只展示评分与内容，
+     * 避免评价内容与具体同学关联。</p>
      *
      * @param courseId 课程ID
      * @param pageNum  页码
@@ -374,14 +344,33 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         Course course = courseMapper.selectCourseDetail(courseId);
         BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
 
+        // 评教窗口结束后才开放评价明细，避免评教期间互相影响
+        Semester semester = semesterMapper.selectById(course.getSemesterId());
+        BusinessException.throwIf(semester != null && !semester.isReviewPeriodEnded(),
+                ResultCode.REVIEW_WINDOW_CLOSED, "评价结束后才可查看本课程的评价");
+
+        // 「先评后看」：本人未提交该课程的评价时，不允许查看其他同学的明细
+        Long studentId = SecurityUtils.requireStudentId();
+        Long ownReviewCount = count(Wrappers.<CourseReview>lambdaQuery()
+                .eq(CourseReview::getStudentId, studentId)
+                .eq(CourseReview::getCourseId, courseId)
+                .eq(CourseReview::getSemesterId, course.getSemesterId()));
+        BusinessException.throwIf(ownReviewCount == 0,
+                ResultCode.FORBIDDEN, "提交本课程的评价后可查看其他同学的评价");
+
         IPage<CourseReview> page = page(new Page<>(pageNum, pageSize),
                 Wrappers.<CourseReview>lambdaQuery()
                         .eq(CourseReview::getCourseId, courseId)
                         .eq(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED)
                         .orderByDesc(CourseReview::getAverageScore)
                         .orderByDesc(CourseReview::getSubmitTime));
-        // 公开列表对所有人匿名，即使学生本人查看他人评价也不例外
-        return PageResult.of(page, review -> toVO(review, false));
+        // 学生查看课程评价：无论是否勾选匿名，姓名一律隐藏，只展示评分与内容
+        return PageResult.of(page, review -> {
+            CourseReviewVO vo = toVO(review, false);
+            vo.setStudentName(ANONYMOUS_NAME);
+            vo.setStuNo(null);
+            return vo;
+        });
     }
 
     // ============================ 教师端（只读） ============================

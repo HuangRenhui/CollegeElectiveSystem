@@ -83,15 +83,6 @@ public interface CourseReviewService extends IService<CourseReview> {
      */
     CourseReviewVO getMyReview(Long courseId);
 
-    /**
-     * 撤回（删除）当前学生的评价。
-     *
-     * <p>撤回后该课程重新回到待评价列表。已隐藏的评价不可撤回。</p>
-     *
-     * @param id 评价ID
-     */
-    void deleteMyReview(Long id);
-
     // ------------------------------ 课程维度查询 ------------------------------
 
     /**

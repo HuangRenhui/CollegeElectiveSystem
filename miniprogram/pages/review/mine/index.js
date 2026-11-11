@@ -1,6 +1,8 @@
 const app = getApp()
 const reviewApi = require('../../../api/review')
+const commonApi = require('../../../api/common')
 const dict = require('../../../utils/dict')
+const reviewWindow = require('../../../utils/reviewWindow')
 
 Page({
   data: {
@@ -20,16 +22,21 @@ Page({
   async loadList() {
     this.setData({ loading: true })
     try {
-      const list = (await reviewApi.listMyReviews()) || []
-      // 附加展示字段：综合评分、状态文案
-      const formatted = list.map((item) => ({
-        ...item,
-        averageScore: dict.averageScore(item),
-        statusText: dict.reviewStatusText(item.status),
-        statusTheme: dict.reviewStatusTheme(item.status),
-        /** 已隐藏的评价不允许修改与撤回 */
-        locked: item.status === 3
-      }))
+      const [semesters, list] = await Promise.all([
+        commonApi.listSemesterOptions().catch(() => []),
+        reviewApi.listMyReviews()
+      ])
+      // 附加展示字段：综合评分、是否可修改（提交后不可撤回）
+      const formatted = (list || []).map((item) => {
+        const locked = item.status === 3
+        const open = reviewWindow.isReviewOpenByName(semesters || [], item.semesterName)
+        return {
+          ...item,
+          averageScore: dict.averageScore(item),
+          canEdit: !locked && open,
+          lockedTip: locked ? '该评价已被管理员隐藏，无法修改' : '当前不在评价开放时间内'
+        }
+      })
       this.setData({ list: formatted })
     } catch (err) {
       this.setData({ list: [] })
@@ -38,37 +45,15 @@ Page({
     }
   },
 
-  /** 修改评价 */
+  /** 修改评价：已隐藏或不在评价开放时间内均不可进入 */
   goEdit(e) {
-    const { courseId, courseName, locked } = e.currentTarget.dataset
-    if (locked) {
-      wx.showToast({ title: '该评价已被隐藏，无法修改', icon: 'none' })
+    const { courseId, courseName, canEdit, lockedTip } = e.currentTarget.dataset
+    if (!canEdit) {
+      wx.showToast({ title: lockedTip, icon: 'none' })
       return
     }
     wx.navigateTo({
       url: `/pages/review/form/index?courseId=${courseId}&courseName=${encodeURIComponent(courseName || '')}`
-    })
-  },
-
-  /** 撤回评价 */
-  handleDelete(e) {
-    const { id, courseName } = e.currentTarget.dataset
-
-    wx.showModal({
-      title: '撤回确认',
-      content: `确定撤回对《${courseName}》的评价吗？撤回后需重新填写。`,
-      confirmText: '确定撤回',
-      confirmColor: '#f56c6c',
-      success: async (res) => {
-        if (!res.confirm) return
-        try {
-          await reviewApi.deleteMyReview(id)
-          wx.showToast({ title: '已撤回', icon: 'success' })
-          this.loadList()
-        } catch (err) {
-          // 错误已由 request 统一 toast
-        }
-      }
     })
   },
 
