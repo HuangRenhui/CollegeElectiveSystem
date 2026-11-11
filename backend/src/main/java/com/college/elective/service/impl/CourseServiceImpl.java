@@ -93,7 +93,30 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         query.setPageSize(Pages.pageSize(query.getPageSize()));
         IPage<Course> page = baseMapper.selectCoursePage(new Page<>(query.getPageNum(), query.getPageSize()), query);
         fillRemainingCapacity(page.getRecords());
+        fillScheduleText(page.getRecords());
         return PageResult.of(page);
+    }
+
+    /**
+     * 批量回填课程的排课文本。
+     *
+     * <p>列表接口必须带出 {@code scheduleText}，否则前端卡片只能显示「暂未排课」，
+     * 即使排课数据已经存在也会被误判为没排课。这里一次性按课程ID批量查询，
+     * 避免逐条查排课造成 N+1。</p>
+     *
+     * @param courses 课程列表，允许为 {@code null} 或空集合
+     */
+    private void fillScheduleText(List<Course> courses) {
+        if (courses == null || courses.isEmpty()) {
+            return;
+        }
+        List<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toList());
+        Map<Long, List<CourseSchedule>> schedulesByCourse = scheduleMapper.selectByCourseIds(courseIds, null)
+                .stream()
+                .collect(Collectors.groupingBy(CourseSchedule::getCourseId));
+        for (Course course : courses) {
+            course.setScheduleText(buildScheduleText(schedulesByCourse.get(course.getId())));
+        }
     }
 
     /**

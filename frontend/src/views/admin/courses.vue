@@ -40,7 +40,6 @@
           </el-button>
           <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 项</span>
         </div>
-        <span class="text-muted">共 {{ total }} 门课程</span>
       </div>
 
       <el-table

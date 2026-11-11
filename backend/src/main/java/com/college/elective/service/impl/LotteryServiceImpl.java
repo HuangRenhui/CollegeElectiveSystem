@@ -494,7 +494,7 @@ public class LotteryServiceImpl implements LotteryService {
         // 用联表查询而不是 MP 单表查询：结果页要展示课程名称/编号/学分，
         // 单表查出来的实体这些字段全是 null，前端只能显示空白
         List<CourseSelection> selections = selectionMapper.selectStudentSelections(
-                new Page<>(1, 1000), studentId, semester.getId(), Constants.SELECTION_SELECTED, null, null)
+                new Page<>(1, 1000), studentId, semester.getId(), Constants.SELECTION_SELECTED, null, null, null, null, null)
             .getRecords();
         // 同样回填排课文本，与志愿结果行保持一致
         Map<Long, String> selectionTexts = scheduleTextsByCourse(

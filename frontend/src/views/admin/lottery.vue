@@ -76,22 +76,29 @@
           <el-tag size="small" :type="semester.forceAdjust === 1 ? 'warning' : 'info'" effect="plain">
             {{ semester.forceAdjust === 1 ? '强制接受调剂' : '学生可拒绝调剂' }}
           </el-tag>
-          <el-divider direction="vertical" />
-          <span>选课通道：</span>
-          <el-switch
-            v-model="channelOpen"
-            active-text="开"
-            inactive-text="关"
-            :loading="switchLoading"
-            :disabled="switchLoading || readOnly"
-            @change="handleChannelChange"
-          />
-          <span v-if="!channelOpen" class="channel-off-tip">
-            学生暂不能保存志愿，也无法开启新一轮填报
-          </span>
         </div>
 
         <div v-if="!readOnly" class="phase-actions">
+          <!-- 与概览页一致的选课开关与重算入口，便于在抽签控制台直接处理 -->
+          <el-button
+            :type="channelOpen ? 'danger' : 'success'"
+            :loading="switchLoading"
+            :disabled="switchLoading"
+            @click="toggleSwitch"
+          >
+            {{ channelOpen ? '关闭选课' : '开启选课' }}
+          </el-button>
+          <el-button @click="openSync">重算选课人数</el-button>
+          <el-tooltip placement="top" :show-after="200">
+            <template #content>
+              <div style="max-width: 320px; line-height: 1.6;">
+                本系统采用「志愿填报 + 抽签」分配名额，名额在抽签时一次性写定；
+                如发现页面显示的名额与实际人数不一致，可执行「重算选课人数」进行校正。
+              </div>
+            </template>
+            <el-icon class="op-tip" aria-label="操作说明"><InfoFilled /></el-icon>
+          </el-tooltip>
+
           <el-button
             v-if="canOpenR1"
             type="primary"
@@ -384,6 +391,23 @@
       </template>
     </el-dialog>
 
+    <!-- 重算选课人数弹窗 -->
+    <el-dialog v-model="syncVisible" title="重算选课人数" width="520px" :close-on-click-modal="false">
+      <el-alert
+        type="warning"
+        :closable="false"
+        show-icon
+        title="重算说明"
+        description="将按选课记录重新统计各课程的已选人数，并写回课程的已选人数字段。当页面显示的名额与实际人数不一致时使用。"
+      />
+      <p class="text-muted mt-16">重算过程可能耗时较长，请勿重复提交。</p>
+
+      <template #footer>
+        <el-button @click="syncVisible = false">取消</el-button>
+        <el-button type="primary" :loading="syncing" @click="doSync">确定重算</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 报告抽屉：快照状态与口径说明收进标题栏悬浮提示，正文不再占用纵向空间 -->
     <el-drawer v-model="reportVisible" size="760px">
       <template #header>
@@ -495,8 +519,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { CircleCheck, EditPen, Files, Lock, MagicStick, Promotion, Refresh, RefreshLeft, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
-import { getSelectionSwitch, listSemesterOptions, switchSelection } from '@/api/admin'
+import { CircleCheck, EditPen, Files, InfoFilled, Lock, MagicStick, Promotion, Refresh, RefreshLeft, VideoPlay, WarningFilled } from '@element-plus/icons-vue'
+import { getSelectionSwitch, listSemesterOptions, switchSelection, syncSelectionCount } from '@/api/admin'
 import { formatDateTime, formatMoment } from '@/utils/datetime'
 import { downloadBlob } from '@/utils/download'
 import {
@@ -550,16 +574,48 @@ async function loadChannelSwitch() {
   }
 }
 
-async function handleChannelChange(value) {
+/** 开启 / 关闭填报通道：二次确认后再提交，避免误触导致学生无法提交志愿 */
+async function toggleSwitch() {
+  const next = channelOpen.value ? 'off' : 'on'
+  try {
+    await ElMessageBox.confirm(
+      next === 'on'
+        ? '开启后学生即可提交志愿，确定开启填报通道吗？'
+        : '关闭后学生将无法提交志愿，确定关闭填报通道吗？',
+      next === 'on' ? '开启填报确认' : '关闭填报确认',
+      { type: 'warning', confirmButtonText: next === 'on' ? '确定开启' : '确定关闭' }
+    )
+  } catch {
+    // 用户取消
+    return
+  }
   switchLoading.value = true
   try {
-    await switchSelection(value ? 'on' : 'off')
-    ElMessage.success(value ? '选课通道已开启' : '选课通道已关闭，学生将无法保存志愿')
-  } catch {
-    // 写入失败要回滚开关，否则界面状态与 Redis 不一致
-    channelOpen.value = !value
+    await switchSelection(next)
+    channelOpen.value = next === 'on'
+    ElMessage.success(next === 'on' ? '填报通道已开启' : '填报通道已关闭')
   } finally {
     switchLoading.value = false
+  }
+}
+
+const syncVisible = ref(false)
+const syncing = ref(false)
+
+function openSync() {
+  syncVisible.value = true
+}
+
+async function doSync() {
+  syncing.value = true
+  try {
+    await syncSelectionCount()
+    syncVisible.value = false
+    ElMessage.success('选课人数重算完成')
+  } catch {
+    // 执行失败已由拦截器提示
+  } finally {
+    syncing.value = false
   }
 }
 
@@ -1198,10 +1254,6 @@ function operatorText(name) {
   color: #606266;
 }
 
-.channel-off-tip {
-  color: var(--el-color-danger);
-}
-
 .phase-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1215,6 +1267,18 @@ function operatorText(name) {
 .phase-actions__hint {
   font-size: 12px;
   color: #909399;
+}
+
+/* 「操作说明」悬浮提示入口 */
+.op-tip {
+  font-size: 16px;
+  color: var(--el-text-color-secondary);
+  cursor: help;
+  vertical-align: middle;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
 }
 
 .batch-card {

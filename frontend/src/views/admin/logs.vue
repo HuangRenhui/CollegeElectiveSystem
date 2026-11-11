@@ -2,7 +2,9 @@
   <div class="page-container">
     <div class="search-bar">
       <el-input v-model="query.keyword" placeholder="账号 / 操作 / 接口" clearable style="width: 220px" @keyup.enter="handleSearch" />
-      <el-input v-model="query.module" placeholder="业务模块" clearable style="width: 160px" @keyup.enter="handleSearch" />
+      <el-select v-model="query.module" placeholder="业务模块" clearable style="width: 160px" @change="handleSearch">
+        <el-option v-for="item in MODULE_OPTIONS" :key="item" :label="item" :value="item" />
+      </el-select>
       <el-select v-model="query.success" placeholder="执行结果" clearable style="width: 140px" @change="handleSearch">
         <el-option label="成功" :value="1" />
         <el-option label="失败" :value="0" />
@@ -107,6 +109,28 @@ const detailVisible = ref(false)
 const list = ref([])
 const total = ref(0)
 const current = ref({})
+
+/** 业务模块下拉项：与后端 @OperationLog 中登记的各模块名称保持一致 */
+const MODULE_OPTIONS = [
+  '抽签管理',
+  '课程管理',
+  '选课管理',
+  '学期管理',
+  '基础信息',
+  '教师管理',
+  '学生管理',
+  '教务代选',
+  '教学评价',
+  '公告管理',
+  '报表导出',
+  'Excel 导入',
+  '志愿抽签',
+  '选课',
+  '成绩管理',
+  '认证',
+  '微信登录',
+  '系统管理'
+]
 
 const query = reactive({ pageNum: 1, pageSize: 20, keyword: '', module: '', success: null })
 

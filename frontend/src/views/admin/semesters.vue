@@ -15,7 +15,6 @@
           </el-button>
           <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 个学期</span>
         </div>
-        <span class="text-muted">共 {{ total }} 个学期</span>
       </div>
 
       <el-table
