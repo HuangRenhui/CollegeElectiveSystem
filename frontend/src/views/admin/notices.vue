@@ -33,6 +33,7 @@
         border
         scrollbar-always-on
         height="calc(100vh - 310px)"
+        :cell-style="{ textAlign: 'center' }"
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="45" fixed="left" />
@@ -325,3 +326,10 @@ async function handleBatchDelete() {
   loadData()
 }
 </script>
+
+<style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+</style>

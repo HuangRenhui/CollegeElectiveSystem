@@ -686,6 +686,11 @@ async function openChangeLogs() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 头部留出呼吸感：加宽内边距与行间距，两行之间用分隔线断开 */
 .main-card {
   :deep(.el-card__header) {

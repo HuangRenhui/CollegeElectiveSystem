@@ -123,6 +123,11 @@ async function handleExport() {
 </script>
 
 <style scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 返回键与筛选操作并排靠左，整行不再分列两端 */
 .card-header__left {
   display: flex;

@@ -445,6 +445,11 @@ function handleDelete(row) {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 工具栏提示图标：鼠标悬停显示初始密码说明 */
 .toolbar-hint {
   color: #909399;

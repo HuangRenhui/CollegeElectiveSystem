@@ -375,6 +375,11 @@ async function loadReviews() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中，避免各列左右错落 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 .search-bar__spacer {
   flex: 1;
 }
