@@ -14,7 +14,10 @@
               <el-button link class="grade-header__back" @click="$router.push('/teacher/workbench')">
                 <el-icon><ArrowLeft /></el-icon>返回
               </el-button>
-              <span class="grade-header__name">{{ course.courseName || '成绩录入' }}</span>
+              <!-- 课程名过长时省略显示，悬停查看完整名称 -->
+              <el-tooltip :content="course.courseName || '成绩录入'" placement="top" :show-after="300">
+                <span class="grade-header__name">{{ course.courseName || '成绩录入' }}</span>
+              </el-tooltip>
               <el-tag v-if="course.courseCode" size="small">{{ course.courseCode }}</el-tag>
               <el-tag type="info" effect="plain" size="small">{{ course.credit }} 学分</el-tag>
             </div>
