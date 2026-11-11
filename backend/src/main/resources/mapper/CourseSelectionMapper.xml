@@ -86,7 +86,8 @@
         sel.semester_id,
         sel.select_time,
         sel.status,
-        sel.score,
+        <!-- 成绩只展示已发布的：草稿成绩对学生不可见，也不应出现在教师名单 -->
+        CASE WHEN sel.status = 2 THEN sel.score ELSE NULL END AS score,
         c.course_code AS courseCode,
         c.course_name AS courseName,
         c.credit AS credit,
@@ -99,16 +100,17 @@
         INNER JOIN sys_user su ON su.id = st.user_id AND su.deleted = 0
         WHERE sel.deleted = 0
         AND sel.course_id = #{courseId}
+        <!-- 名单即当前在册学生：退选记录不再出现在教师端。
+             学生出现在名单里就代表已选课，发布成绩即代表已修完，无需再展示选课状态 -->
+        AND sel.status &lt;&gt; 0
         <if test="keyword != null and keyword != ''">
             AND (su.real_name LIKE CONCAT('%', #{keyword}, '%') OR st.stu_no LIKE CONCAT('%', #{keyword}, '%'))
         </if>
-        <if test="status != null">
-            AND sel.status = #{status}
-        </if>
+        <!-- 成绩筛选与展示同一口径：以选课状态判断是否已有已发布成绩 -->
         <if test="scoreEntered != null">
             <choose>
-                <when test="scoreEntered">AND sel.score IS NOT NULL</when>
-                <otherwise>AND sel.score IS NULL</otherwise>
+                <when test="scoreEntered">AND sel.status = 2</when>
+                <otherwise>AND sel.status &lt;&gt; 2</otherwise>
             </choose>
         </if>
         ORDER BY st.stu_no ASC

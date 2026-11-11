@@ -291,16 +291,16 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * @param pageNum  页码
      * @param pageSize 每页条数
      * @param keyword  学号/姓名模糊匹配，为空不过滤
-     * @param status   选课状态，为空不过滤
      * @param scoreEntered 成绩是否已录入，为空不过滤
+     * @return 分页选课记录（仅当前在册学生，已退选不展示）
      */
     @Override
     public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize,
-                                                          String keyword, Integer status, Boolean scoreEntered) {
+                                                          String keyword, Boolean scoreEntered) {
         checkCourseAccess(courseId);
         IPage<CourseSelection> page = baseMapper.selectCourseStudents(
             new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)),
-            courseId, keyword, status, scoreEntered);
+            courseId, keyword, scoreEntered);
         return PageResult.of(page);
     }
 

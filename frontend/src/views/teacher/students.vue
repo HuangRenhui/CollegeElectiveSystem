@@ -6,9 +6,6 @@
           <div class="card-header__left">
             <el-page-header @back="$router.push('/teacher/workbench')" />
             <el-input v-model="query.keyword" placeholder="搜索姓名/学号" clearable size="small" style="width: 200px" @keyup.enter="handleSearch" />
-            <el-select v-model="query.status" placeholder="状态" clearable size="small" style="width: 110px" @change="handleSearch">
-              <el-option v-for="item in SELECTION_STATUS_OPTIONS" :key="item.value" v-bind="item" />
-            </el-select>
             <el-select v-model="query.scoreEntered" placeholder="成绩" clearable size="small" style="width: 110px" @change="handleSearch">
               <el-option label="已录入" :value="true" />
               <el-option label="未录入" :value="false" />
@@ -38,13 +35,6 @@
         <el-table-column prop="className" label="行政班级" width="140" />
         <el-table-column prop="credit" label="学分" width="90" />
         <el-table-column prop="selectTime" label="选课时间" width="170" />
-        <el-table-column label="状态" width="110">
-          <template #default="{ row }">
-            <el-tag :type="selectionStatusTag(row.status)" size="small">
-              {{ selectionStatusText(row.status) }}
-            </el-tag>
-          </template>
-        </el-table-column>
         <el-table-column label="成绩" width="100" align="center">
           <template #default="{ row }">
             <span v-if="row.score !== null && row.score !== undefined" :style="{ color: scoreColor(row.score), fontWeight: 600 }">
@@ -74,7 +64,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { listCourseStudents, exportCourseSelections } from '@/api/teacher'
-import { selectionStatusText, selectionStatusTag, scoreColor, SELECTION_STATUS_OPTIONS } from '@/utils/dict'
+import { scoreColor } from '@/utils/dict'
 import { downloadBlob } from '@/utils/download'
 
 defineOptions({ name: 'TeacherStudents' })
@@ -87,7 +77,7 @@ const exporting = ref(false)
 const list = ref([])
 const total = ref(0)
 
-const query = reactive({ pageNum: 1, pageSize: 20, keyword: '', status: null, scoreEntered: null })
+const query = reactive({ pageNum: 1, pageSize: 20, keyword: '', scoreEntered: null })
 
 onMounted(loadData)
 
@@ -100,7 +90,6 @@ function handleSearch() {
 /** 清空全部筛选条件后重新查询 */
 function handleReset() {
   query.keyword = ''
-  query.status = null
   query.scoreEntered = null
   handleSearch()
 }

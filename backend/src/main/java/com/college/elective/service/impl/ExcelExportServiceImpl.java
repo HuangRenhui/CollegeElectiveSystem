@@ -284,7 +284,7 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         // 直接用 selectList（listCourseStudents）取记录，这三列在导出文件里会是空的。
         // pageCourseStudents 内部已做教师归属校验，无需在此重复。
         List<CourseSelection> selections = selectionService
-            .pageCourseStudents(courseId, 1L, (long) MAX_EXPORT_ROWS, null, null, null)
+            .pageCourseStudents(courseId, 1L, (long) MAX_EXPORT_ROWS, null, null)
             .getRecords();
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -300,7 +300,8 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                 writer.writeCellValue(1, 4, selections.size());
 
                 writer.setCurrentRow(6);
-                writer.writeHeadRow(List.of("学号", "姓名", "班级", "选课时间", "状态"));
+                // 名单只含当前在册学生，无需再输出选课状态
+                writer.writeHeadRow(List.of("学号", "姓名", "班级", "选课时间"));
 
                 for (CourseSelection s : selections) {
                     writer.writeRow(row(
@@ -311,8 +312,7 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                             // LocalDateTimeUtil::format 需要额外格式参数，方法引用不匹配，
                             // 这里用 lambda 显式指定格式
                             .map(t -> LocalDateTimeUtil.format(t, DATE_TIME))
-                            .orElse(""),
-                        selectionStatusText(s.getStatus())
+                            .orElse("")
                     ));
                 }
 
@@ -320,7 +320,6 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                 writer.setColumnWidth(1, 14);
                 writer.setColumnWidth(2, 24);
                 writer.setColumnWidth(3, 22);
-                writer.setColumnWidth(4, 12);
 
                 writer.flush(out, true);
             } catch (Exception e) {
@@ -782,28 +781,6 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         }
         if (status == Constants.GRADE_STATUS_ARCHIVED) {
             return "已归档";
-        }
-        return "未知";
-    }
-
-    /**
-     * 选课状态文本（0 已退选 / 1 已选课 / 2 已修完）。
-     *
-     * <p>这里用字面量而非 {@code Constants}：导出表格是给人看的，
-     * 状态含义稳定，且需与前端展示文案保持一致。</p>
-     */
-    private String selectionStatusText(Integer status) {
-        if (status == null) {
-            return "";
-        }
-        if (status == 0) {
-            return "已退选";
-        }
-        if (status == 1) {
-            return "已选课";
-        }
-        if (status == 2) {
-            return "已修完";
         }
         return "未知";
     }

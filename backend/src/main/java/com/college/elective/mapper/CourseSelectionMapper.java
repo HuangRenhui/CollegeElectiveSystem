@@ -37,7 +37,6 @@ public interface CourseSelectionMapper extends BaseMapper<CourseSelection> {
     IPage<CourseSelection> selectCourseStudents(IPage<CourseSelection> page,
                                                 @Param("courseId") Long courseId,
                                                 @Param("keyword") String keyword,
-                                                @Param("status") Integer status,
                                                 @Param("scoreEntered") Boolean scoreEntered);
 
     /**
