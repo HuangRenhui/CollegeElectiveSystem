@@ -10,9 +10,11 @@
 --   且已执行 data.sql 导入基础数据（院系、专业、用户、课程等）。
 --
 -- 【使用方式】
+--   ⚠️ 必须在**项目根目录**（本文件上一级目录）执行，
+--      下面的 SOURCE 路径是相对项目根目录写的：
 --   mysql -uroot -p <目标库> < scripts/init-demo-data.sql
 --
---   或在项目根目录执行：
+--   示例：
 --   mysql -uroot -p college_elective < scripts/init-demo-data.sql
 --
 -- 【说明】
@@ -20,4 +22,4 @@
 --   本脚本可重复执行，会在导入前清理已有的课程评价、选课记录、成绩与操作日志。
 -- =====================================================================
 
-SOURCE ../backend/src/main/resources/db/demo-data.sql;
+SOURCE backend/src/main/resources/db/demo-data.sql;

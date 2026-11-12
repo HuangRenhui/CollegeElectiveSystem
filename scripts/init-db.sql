@@ -6,7 +6,8 @@
 --   执行完成后启动应用即可看到完整业务数据。
 --
 -- 【使用方式】
---   在项目根目录执行：
+--   ⚠️ 必须在**项目根目录**（本文件上一级目录）执行，
+--      下面的 SOURCE 路径是相对项目根目录写的：
 --     mysql -uroot -p < scripts/init-db.sql
 --
 --   若数据库需要密码：
@@ -30,10 +31,10 @@
 --     演示数据需手动补充（见 docs/演示数据说明.md）。
 -- =====================================================================
 
-SOURCE ../backend/src/main/resources/db/schema.sql;
-SOURCE ../backend/src/main/resources/db/data.sql;
-SOURCE ../backend/src/main/resources/db/demo-data.sql;
+SOURCE backend/src/main/resources/db/schema.sql;
+SOURCE backend/src/main/resources/db/data.sql;
+SOURCE backend/src/main/resources/db/demo-data.sql;
 -- 增量演示数据：为「当前学期」补充成绩与教学评价，并给教师 6/7/8 补当前学期课程。
 -- 说明：三个评价页面默认只筛当前学期，而 demo-data.sql 的评价都在历史学期，
 --       不引入本脚本会导致评价相关页面默认视图为空。脚本可重复执行。
-SOURCE seed-extra-demo.sql;
+SOURCE scripts/seed-extra-demo.sql;

@@ -16,7 +16,7 @@
 --   mysql -uroot -p < schema.sql
 --
 -- 【风险提示】
---   ⚠️ 本脚本包含 DROP TABLE IF EXISTS 语句，会清空本系统 14 张表的既有数据，
+--   ⚠️ 本脚本包含 DROP TABLE IF EXISTS 语句，会清空本系统 15 张表的既有数据，
 --      但不会影响同库中其他业务表。生产环境请勿随意执行。
 --
 -- 【完整初始化顺序】
@@ -34,6 +34,7 @@ SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
 
 DROP TABLE IF EXISTS `sys_log`;
+DROP TABLE IF EXISTS `grade_change_log`;
 DROP TABLE IF EXISTS `course_review`;
 DROP TABLE IF EXISTS `notice`;
 DROP TABLE IF EXISTS `course_grade`;
@@ -131,6 +132,7 @@ CREATE TABLE `student`
     `grade_year`  INT         NOT NULL DEFAULT 1 COMMENT '年级（1-4）',
     `enroll_year` INT                  DEFAULT NULL COMMENT '入学年份',
     `total_credit` DECIMAL(6, 1) NOT NULL DEFAULT 0.0 COMMENT '已获总学分',
+    `credit_limit` DECIMAL(5, 1)          DEFAULT NULL COMMENT '选课学分上限，NULL 表示使用系统默认上限',
     `create_time` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
     `update_time` DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
     `deleted`     TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
@@ -317,6 +319,45 @@ CREATE TABLE `course_grade`
     KEY `idx_course_id` (`course_id`)
 ) ENGINE = InnoDB
   DEFAULT CHARSET = utf8mb4 COMMENT ='课程成绩表';
+
+-- ---------------------------------------------------------------------
+-- 成绩更正记录表
+--
+-- 【设计要点】
+--   1. 单生更正时写入 REVOKE（改前分数 + 原因），改完重新发布补写 PUBLISH，
+--      形成「改前 → 改后」的完整链路；整门课撤回不写本表；
+--   2. 一条成绩可多次更正，因此不用 grade_id 做唯一约束；
+--   3. 仅追加不更新，便于事后审计；按 course_id / grade_id 建索引支撑查询。
+-- ---------------------------------------------------------------------
+CREATE TABLE `grade_change_log`
+(
+    `id`                 BIGINT      NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    `grade_id`           BIGINT      NOT NULL COMMENT '成绩记录ID',
+    `selection_id`       BIGINT               DEFAULT NULL COMMENT '选课记录ID',
+    `student_id`         BIGINT      NOT NULL COMMENT '学生ID',
+    `course_id`          BIGINT      NOT NULL COMMENT '课程ID',
+    `semester_id`        BIGINT               DEFAULT NULL COMMENT '学期ID',
+    `change_type`        VARCHAR(20) NOT NULL COMMENT '变更类型：REVOKE-撤回更正 PUBLISH-更正后重新发布',
+    `before_status`      TINYINT              DEFAULT NULL COMMENT '变更前成绩状态',
+    `after_status`       TINYINT              DEFAULT NULL COMMENT '变更后成绩状态',
+    `before_usual_score` DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更前平时成绩',
+    `after_usual_score`  DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更后平时成绩',
+    `before_exam_score`  DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更前期末成绩',
+    `after_exam_score`   DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更后期末成绩',
+    `before_total_score` DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更前总评成绩',
+    `after_total_score`  DECIMAL(5, 1)        DEFAULT NULL COMMENT '变更后总评成绩',
+    `reason`             VARCHAR(200) NOT NULL COMMENT '更正原因',
+    `operator_id`        BIGINT               DEFAULT NULL COMMENT '操作人（sys_user.id）',
+    `operator_name`      VARCHAR(50)          DEFAULT NULL COMMENT '操作人登录账号',
+    `create_time`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    `update_time`        DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    `deleted`            TINYINT     NOT NULL DEFAULT 0 COMMENT '逻辑删除',
+    PRIMARY KEY (`id`),
+    KEY `idx_grade_id` (`grade_id`),
+    KEY `idx_course_id` (`course_id`),
+    KEY `idx_student_id` (`student_id`)
+) ENGINE = InnoDB
+  DEFAULT CHARSET = utf8mb4 COMMENT ='成绩更正记录表';
 
 -- ---------------------------------------------------------------------
 -- 课程评价表（学生评教）

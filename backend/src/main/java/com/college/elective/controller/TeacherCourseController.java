@@ -5,6 +5,9 @@ import com.college.elective.common.PageResult;
 import com.college.elective.common.Result;
 import com.college.elective.dto.CourseQueryDTO;
 import com.college.elective.dto.GradeInputDTO;
+import com.college.elective.dto.GradeRevokeDTO;
+import com.college.elective.service.CourseGradeImportService;
+import com.college.elective.vo.GradeImportPreviewVO;
 import com.college.elective.entity.Course;
 import com.college.elective.entity.CourseGrade;
 import com.college.elective.entity.CourseSelection;
@@ -12,12 +15,14 @@ import com.college.elective.security.SecurityUtils;
 import com.college.elective.service.CourseGradeService;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.CourseService;
+import com.college.elective.vo.GradeChangeLogVO;
 import com.college.elective.vo.TimetableVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -36,30 +41,42 @@ public class TeacherCourseController {
     private final CourseService courseService;
     private final CourseGradeService gradeService;
     private final CourseSelectionService selectionService;
+    private final CourseGradeImportService gradeImportService;
 
     @Operation(summary = "我的授课课程")
     @GetMapping("/courses")
     public Result<PageResult<Course>> myCourses(
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "20") Long pageSize,
-            @RequestParam(required = false) Long semesterId) {
+            @RequestParam(required = false) Long semesterId,
+            @RequestParam(required = false) String courseType) {
         Long teacherId = SecurityUtils.requireTeacherId();
         CourseQueryDTO query = new CourseQueryDTO();
         query.setPageNum(pageNum);
         query.setPageSize(pageSize);
         query.setTeacherId(teacherId);
         query.setSemesterId(semesterId);
+        query.setCourseType(courseType);
         return Result.success(courseService.pageCourses(query));
     }
 
-    @Operation(summary = "课程学生名单（分页）")
+    @Operation(summary = "课程详情", description = "教师：查看本人授课课程的详情（含排课明细）")
+    @GetMapping("/courses/{courseId}")
+    public Result<Course> courseDetail(@PathVariable Long courseId) {
+        return Result.success(courseService.getTeacherCourseDetail(courseId));
+    }
+
+    @Operation(summary = "课程学生名单（分页）",
+        description = "仅返回当前在册学生：已退选学生不出现在名单中，名单内学生即视为已选课")
     @GetMapping("/courses/{courseId}/students")
     public Result<PageResult<CourseSelection>> courseStudents(
             @PathVariable Long courseId,
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "50") Long pageSize,
-            @RequestParam(required = false) String keyword) {
-        return Result.success(selectionService.pageCourseStudents(courseId, pageNum, pageSize, keyword));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) Boolean scoreEntered) {
+        return Result.success(selectionService.pageCourseStudents(
+            courseId, pageNum, pageSize, keyword, scoreEntered));
     }
 
     @Operation(summary = "查询课程名单（选课记录）")
@@ -82,20 +99,60 @@ public class TeacherCourseController {
         return Result.success("成绩已保存为草稿", null);
     }
 
-    @Operation(summary = "发布课程成绩")
+    @Operation(summary = "导入成绩（Excel 预览）",
+        description = "解析导出的成绩单，返回可写回页面的行；不落库，保存仍走 /grades/input")
+    @OperationLog(module = "成绩管理", operation = "导入成绩")
+    @PostMapping("/courses/{courseId}/grades/import")
+    public Result<GradeImportPreviewVO> importGrades(@PathVariable Long courseId,
+                                                     @RequestPart("file") MultipartFile file) {
+        GradeImportPreviewVO preview = gradeImportService.preview(courseId, file);
+        String message = preview.getErrors().isEmpty()
+            ? String.format("解析成功，匹配 %d 条", preview.getMatched())
+            : String.format("解析完成：匹配 %d 条，有问题 %d 行", preview.getMatched(),
+                preview.getErrors().size());
+        return Result.success(message, preview);
+    }
+
+    @Operation(summary = "发布课程成绩", description = "支持指定学生：传 studentIds 只发布这些学生，不传则发布整门课的全部草稿")
     @OperationLog(module = "成绩管理", operation = "发布成绩")
     @PostMapping("/courses/{courseId}/grades/publish")
-    public Result<Void> publishGrades(@PathVariable Long courseId) {
-        gradeService.publishGrades(courseId);
+    public Result<Void> publishGrades(@PathVariable Long courseId,
+                                      @RequestParam(required = false) List<Long> studentIds) {
+        gradeService.publishGrades(courseId, studentIds);
         return Result.success("成绩发布成功", null);
     }
 
-    @Operation(summary = "撤回成绩发布")
+    @Operation(summary = "撤回成绩发布", description = "支持指定学生：传 studentIds 只撤回这些学生，不传则撤回整门课")
     @OperationLog(module = "成绩管理", operation = "撤回成绩")
     @PostMapping("/courses/{courseId}/grades/revoke")
-    public Result<Void> revokeGrades(@PathVariable Long courseId) {
-        gradeService.revokeGrades(courseId);
+    public Result<Void> revokeGrades(@PathVariable Long courseId,
+                                     @RequestParam(required = false) List<Long> studentIds) {
+        gradeService.revokeGrades(courseId, studentIds);
         return Result.success("成绩发布已撤回", null);
+    }
+
+    @Operation(summary = "单生成绩更正",
+        description = "只把指定学生的成绩撤回为草稿，其余学生状态不变；必须填写更正原因")
+    @OperationLog(module = "成绩管理", operation = "更正成绩")
+    @PostMapping("/courses/{courseId}/grades/{gradeId}/revoke")
+    public Result<Void> revokeStudentGrade(@PathVariable Long courseId,
+                                           @PathVariable Long gradeId,
+                                           @Valid @RequestBody GradeRevokeDTO dto) {
+        gradeService.revokeStudentGrade(courseId, gradeId, dto.getReason());
+        return Result.success("已撤回该生成绩，更正后请重新发布", null);
+    }
+
+    @Operation(summary = "成绩更正记录", description = "按时间倒序分页返回本课程的更正留痕，支持类型与时间范围筛选")
+    @GetMapping("/courses/{courseId}/grade-change-logs")
+    public Result<PageResult<GradeChangeLogVO>> gradeChangeLogs(
+            @PathVariable Long courseId,
+            @RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "10") int pageSize,
+            @RequestParam(required = false) String changeType,
+            @RequestParam(required = false) String startTime,
+            @RequestParam(required = false) String endTime) {
+        return Result.success(gradeService.listGradeChangeLogs(
+            courseId, pageNum, pageSize, changeType, startTime, endTime));
     }
 
     @Operation(summary = "教师课表")

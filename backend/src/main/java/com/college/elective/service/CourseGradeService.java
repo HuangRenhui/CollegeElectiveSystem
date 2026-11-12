@@ -5,6 +5,7 @@ import com.college.elective.common.PageResult;
 import com.college.elective.dto.GradeInputDTO;
 import com.college.elective.entity.CourseGrade;
 import com.college.elective.vo.GpaTrendVO;
+import com.college.elective.vo.GradeChangeLogVO;
 import com.college.elective.vo.GradeReportVO;
 
 import java.util.List;
@@ -47,16 +48,52 @@ public interface CourseGradeService extends IService<CourseGrade> {
      *
      * <p>发布前需校验是否仍有学生未录入总评成绩；发布后同步更新选课记录状态。</p>
      *
-     * @param courseId 课程ID
+     * @param courseId   课程ID
+     * @param studentIds 指定发布的学生ID列表；为空则发布整门课的全部草稿
      */
-    void publishGrades(Long courseId);
+    void publishGrades(Long courseId, List<Long> studentIds);
 
     /**
      * 撤回成绩发布（改回草稿状态）。
      *
-     * @param courseId 课程ID
+     * <p>面向整门课：用于「发布后发现有误，整门课退回重录」。
+     * 若只想修改个别学生，请用 {@link #revokeStudentGrade(Long, Long, String)}，
+     * 避免全班成绩在撤回窗口期集体消失。</p>
+     *
+     * @param courseId   课程ID
+     * @param studentIds 指定撤回的学生ID列表；为空则撤回整门课
      */
-    void revokeGrades(Long courseId);
+    void revokeGrades(Long courseId, List<Long> studentIds);
+
+    /**
+     * 单个学生的成绩更正（已发布 → 草稿，仅影响该生）。
+     *
+     * <p>不回退选课状态：学生确实已修完这门课，只是分数在更正。
+     * 若把 {@code course_selection.status} 退回「已选课」，该课程会重新出现在
+     * 课表与时间冲突检测中，学生也会失去教学评价参评资格。</p>
+     *
+     * <p>每次更正都会写入 {@code grade_change_log}，记录改前/改后分数与原因；
+     * 教师修改完成后重新发布，同样会补一条 PUBLISH 记录。</p>
+     *
+     * @param courseId 课程ID
+     * @param gradeId  成绩记录ID
+     * @param reason   更正原因（必填，记入留痕）
+     */
+    void revokeStudentGrade(Long courseId, Long gradeId, String reason);
+
+    /**
+     * 分页查询某门课的成绩更正记录（按时间倒序），支持类型与时间范围筛选。
+     *
+     * @param courseId   课程ID
+     * @param pageNum    页码
+     * @param pageSize   每页条数
+     * @param changeType 变更类型（REVOKE / PUBLISH），为空不过滤
+     * @param startTime  起始时间（含），格式 yyyy-MM-dd HH:mm:ss，为空不过滤
+     * @param endTime    结束时间（含），格式 yyyy-MM-dd HH:mm:ss，为空不过滤
+     * @return 分页结果（含学号、姓名），无记录时返回空页
+     */
+    PageResult<GradeChangeLogVO> listGradeChangeLogs(Long courseId, int pageNum, int pageSize,
+                                                     String changeType, String startTime, String endTime);
 
     /**
      * 分页查询成绩。

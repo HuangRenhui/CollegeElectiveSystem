@@ -28,6 +28,16 @@ public interface CourseGradeMapper extends BaseMapper<CourseGrade> {
                                        @Param("status") Integer status);
 
     /**
+     * 查询课程成绩录入单：以选课记录为基准左连成绩，保证已选课但未录成绩的学生也能出现。
+     *
+     * @param courseId 课程ID
+     * @param limit    最大条数
+     * @return 成绩记录列表，未录入的学生成绩字段为空、状态按草稿返回
+     */
+    List<CourseGrade> selectGradeSheetByCourse(@Param("courseId") Long courseId,
+                                               @Param("limit") long limit);
+
+    /**
      * 查询学生某学期成绩单明细。
      */
     List<CourseGrade> selectStudentGrades(@Param("studentId") Long studentId,
