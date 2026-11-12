@@ -36,6 +36,17 @@ public final class SecurityUtils {
         return getLoginUser().getUsername();
     }
 
+    /**
+     * 获取当前登录用户的真实姓名，用于审计留痕等展示场景。
+     *
+     * <p>历史数据或异常账号可能没有姓名，此时回退到登录账号，避免记录为空。</p>
+     */
+    public static String getRealName() {
+        LoginUser user = getLoginUser();
+        String realName = user.getRealName();
+        return realName == null || realName.isBlank() ? user.getUsername() : realName;
+    }
+
     public static String getRole() {
         return getLoginUser().getRole();
     }

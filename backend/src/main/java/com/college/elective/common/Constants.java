@@ -20,6 +20,23 @@ public final class Constants {
     public static final Integer STATUS_DISABLED = 0;
     public static final Integer STATUS_ENABLED = 1;
 
+    /** 新建账号 / 批量重置密码使用的默认密码（与新增学生、教师的初始密码保持一致） */
+    public static final String DEFAULT_PASSWORD = "123456";
+
+    // ------------------------------ 登录失败锁定 ------------------------------
+    /** 同一「账号 + 来源IP」的失败次数上限 */
+    public static final int MAX_LOGIN_FAIL = 5;
+    /**
+     * 同一来源 IP 的失败次数上限（跨账号累计）。
+     *
+     * <p>单个账号的失败计数带 IP 后，攻击者仍可换个账号继续撞库：
+     * 每对「账号+IP」都只有 1 次失败，永远触不到阈值。
+     * 因此额外按来源 IP 累计，超过本阈值即整体拒绝。</p>
+     */
+    public static final int MAX_LOGIN_FAIL_PER_IP = 30;
+    /** 登录失败锁定时长（分钟），失败计数 Key 的 TTL 与此一致 */
+    public static final long LOGIN_LOCK_MINUTES = 15L;
+
     // ------------------------------ 课程 ------------------------------
     /** 课程类型：必修 */
     public static final String COURSE_TYPE_REQUIRED = "REQUIRED";
@@ -50,6 +67,10 @@ public final class Constants {
     public static final Integer GRADE_STATUS_PUBLISHED = 1;
     /** 成绩已归档 */
     public static final Integer GRADE_STATUS_ARCHIVED = 2;
+    /** 成绩更正类型：撤回（已发布 → 草稿，改前分数进留痕） */
+    public static final String GRADE_CHANGE_REVOKE = "REVOKE";
+    /** 成绩更正类型：更正后重新发布（补齐改后分数） */
+    public static final String GRADE_CHANGE_PUBLISH = "PUBLISH";
 
     /** 及格线 */
     public static final double PASS_SCORE = 60.0;

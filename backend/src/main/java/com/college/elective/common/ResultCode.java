@@ -50,12 +50,27 @@ public enum ResultCode {
     COURSE_CACHE_NOT_READY(3010, "课程缓存尚未就绪，请稍后重试"),
     SYSTEM_BUSY(3011, "系统繁忙，请稍后重试"),
     SELECTION_CONFLICT(3012, "选课冲突：%s"),
+    COURSE_FINISHED_CANNOT_SELECT(3019, "该课程已修完，不可重复代选"),
 
     // ---------------- 成绩 ----------------
     GRADE_NOT_FOUND(4001, "成绩记录不存在"),
     GRADE_ALREADY_PUBLISHED(4002, "成绩已发布，无法修改"),
     GRADE_SCORE_ILLEGAL(4003, "成绩取值必须在 0-100 之间"),
     NOT_COURSE_TEACHER(4004, "您不是该课程的授课教师"),
+    /**
+     * 单生成绩更正未填写原因。
+     *
+     * <p>不复用 {@link #PARAM_ERROR}(400)：成绩更正的原因会写进
+     * {@code grade_change_log} 供复核，属于业务强制项，前端需要单独提示。</p>
+     */
+    GRADE_CHANGE_REASON_REQUIRED(4005, "成绩更正必须填写原因"),
+    /**
+     * 成绩未发布，无法撤回更正。
+     *
+     * <p>与 {@link #GRADE_ALREADY_PUBLISHED}(4002) 恰好相反：4002 用于「已发布不能直接改」，
+     * 本码用于「本来就没发布，没有可撤回的东西」。</p>
+     */
+    GRADE_NOT_PUBLISHED(4006, "该成绩尚未发布，无需撤回"),
 
     // ---------------- 系统 ----------------
     DATA_NOT_FOUND(5001, "数据不存在"),
@@ -63,6 +78,7 @@ public enum ResultCode {
     OPERATION_FORBIDDEN(5003, "该数据禁止被删除或修改"),
     SEMESTER_NOT_FOUND(5004, "学期不存在"),
     CURRENT_SEMESTER_NOT_SET(5005, "尚未设置当前学期"),
+    DATA_CONFLICT(5006, "数据已被其他操作修改，请刷新后重试"),
 
     // ---------------- 教学评价 ----------------
     REVIEW_NOT_FOUND(6001, "评价记录不存在"),

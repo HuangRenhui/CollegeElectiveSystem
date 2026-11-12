@@ -32,6 +32,17 @@ public final class RedisKeys {
      * 但累计失败数会快速堆积。</p>
      */
     public static final String LOGIN_FAIL_IP = PREFIX + "auth:fail:ip:";
+    /**
+     * 失败计数索引：ZSET，member 为各失败计数键的完整名字，score 为到期时刻（epoch 毫秒）。
+     *
+     * <p><b>为什么需要它</b>：管理端要「列出 / 解除」锁定，就必须知道当前有哪些失败计数键。
+     * 若用 {@code SCAN + MATCH} 去找，扫描量只取决于 keyspace 总大小，与命中多少无关；
+     * 「扫到 N 条就停」的上限还会让批量解封只删掉一部分却返回成功。</p>
+     *
+     * <p>索引由 {@code record_login_fail.lua} 在计数的同一次原子操作中登记，
+     * 因此不会出现「计数写成功、索引漏写」的中间态。</p>
+     */
+    public static final String LOGIN_FAIL_INDEX = PREFIX + "auth:fail:index";
 
     // ---------------------------- 课程缓存 ----------------------------
     /** 课程详情：elective:course:info:{courseId} */
@@ -50,6 +61,14 @@ public final class RedisKeys {
     public static final String COURSE_LIST = PREFIX + "course:list:";
     /** 公告列表缓存 */
     public static final String NOTICE_LIST = PREFIX + "notice:list:";
+    /**
+     * 公告置顶互斥锁：elective:notice:top:lock
+     *
+     * <p>业务约束：同一角色可见的置顶公告最多 1 条（ALL 与 STUDENT/TEACHER 互斥）。
+     * 「取消冲突置顶 + 设置新置顶」必须整体串行，否则两个管理员并发置顶不同范围时，
+     * 会各自清掉对方之前的状态，最终留下两条可见置顶。</p>
+     */
+    public static final String NOTICE_TOP_LOCK = PREFIX + "notice:top:lock";
 
     // ---------------------------- 选课排队（削峰） ----------------------------
     /**

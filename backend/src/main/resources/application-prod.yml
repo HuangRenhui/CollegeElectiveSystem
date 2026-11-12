@@ -2,8 +2,9 @@ spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     url: ${SPRING_DATASOURCE_URL:jdbc:mysql://localhost:3306/college_elective?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true&useSSL=false}
-    username: ${SPRING_DATASOURCE_USERNAME:root}
-    password: ${SPRING_DATASOURCE_PASSWORD:123456}
+    # 生产环境不提供默认口令：未注入时启动直接失败，避免带着弱口令上线
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
     hikari:
       pool-name: ElectiveHikariPool
       minimum-idle: 20
@@ -29,6 +30,10 @@ elective:
   # 生产环境禁止自动建表，表结构变更须经审核后手工执行
   database:
     auto-init: false
+  jwt:
+    # 生产环境必须显式注入，且长度不少于 32 字节；
+    # 不提供默认值，未配置时 JwtTokenProvider 启动即失败
+    secret: ${JWT_SECRET}
 
 mybatis-plus:
   configuration:

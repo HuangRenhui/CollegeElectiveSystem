@@ -74,4 +74,5 @@ public class CommonController {
     public Result<Long> serverTime() {
         return Result.success(System.currentTimeMillis());
     }
+
 }
