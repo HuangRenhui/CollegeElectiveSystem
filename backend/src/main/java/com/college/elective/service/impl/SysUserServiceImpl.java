@@ -35,8 +35,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
-import java.util.Collections;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -48,18 +49,7 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> implements SysUserService {
 
-    /** 连续登录失败锁定阈值（按「账号 + 来源IP」统计） */
-    private static final int MAX_LOGIN_FAIL = 5;
-    /**
-     * 同一来源 IP 的失败次数上限（跨账号累计）。
-     *
-     * <p>单个账号的失败计数带 IP 后，攻击者仍可换个账号继续撞库：
-     * 每对「账号+IP」都只有 1 次失败，永远触不到阈值。
-     * 因此额外按来源 IP 累计，超过本阈值即整体拒绝。</p>
-     */
-    private static final int MAX_LOGIN_FAIL_PER_IP = 30;
-    /** 锁定时间（分钟） */
-    private static final long LOCK_MINUTES = 15L;
+    // 锁定阈值与锁定时长统一放在 Constants：管理端「登录锁定」列表按同一口径判断是否达阈值
 
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider tokenProvider;
@@ -71,6 +61,14 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     /** 登录失败计数原子脚本（INCR + EXPIRE 合并执行） */
     private final DefaultRedisScript<Long> recordLoginFailScript;
 
+    /**
+     * 账号密码登录（含双层失败限流与令牌签发）。
+     *
+     * <p><b>为什么先占位再校验密码</b>：失败计数必须在验密之前原子自增（Lua INCR+EXPIRE），
+     * 否则并发请求会同时读到旧值而一起通过阈值判断，把「N 次上限」放大成 N 倍。
+     * 若后续判定不属于密码错误（IP 已被限、账号被禁用），会回退这次占位，
+     * 保证计数只反映真实的密码错误。</p>
+     */
     @Override
     public LoginVO login(LoginDTO loginDTO, String clientIp) {
         String username = StrUtil.trim(loginDTO.getUsername());
@@ -81,14 +79,26 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         String accountFailKey = RedisKeys.LOGIN_FAIL_ACCOUNT + username + ":" + ip;
         String ipFailKey = RedisKeys.LOGIN_FAIL_IP + ip;
 
+        // 阈值判断分两步：
+        // 1) 先读一次做快速失败——已锁定的账号反复请求时不再累加计数；
+        // 2) 校验密码前用 Lua 原子自增「占位」，再判断自增结果。
+        //    如果像原来那样「先读后写」，并发请求会同时读到旧值而一起通过阈值判断，
+        //    把「5 次上限」放大成 N 次。
         int accountFailCount = readFailCount(accountFailKey);
-        if (accountFailCount >= MAX_LOGIN_FAIL) {
-            throw new BusinessException(ResultCode.ACCOUNT_DISABLED,
-                    "登录失败次数过多，账号已临时锁定，请 " + LOCK_MINUTES + " 分钟后再试");
+        if (accountFailCount >= Constants.MAX_LOGIN_FAIL) {
+            throw accountLocked();
         }
+        long accountAttempts = recordLoginFail(accountFailKey);
+        if (accountAttempts > Constants.MAX_LOGIN_FAIL) {
+            throw accountLocked();
+        }
+
         int ipFailCount = readFailCount(ipFailKey);
-        if (ipFailCount >= MAX_LOGIN_FAIL_PER_IP) {
-            throw new BusinessException(ResultCode.LOGIN_ATTEMPT_LIMITED);
+        if (ipFailCount >= Constants.MAX_LOGIN_FAIL_PER_IP) {
+            // 尚未校验密码，回退刚占用的账号计数，避免把「IP 被限」算成密码错误
+            releaseLoginAttempt(accountFailKey);
+            throw new BusinessException(ResultCode.LOGIN_ATTEMPT_LIMITED,
+                    "该来源登录失败次数过多，已临时限制访问；可稍后重试或联系管理员解除限制");
         }
 
         SysUser user = getOne(Wrappers.<SysUser>lambdaQuery()
@@ -96,12 +106,14 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
                 .last("LIMIT 1"));
 
         if (user == null || !passwordEncoder.matches(loginDTO.getPassword(), user.getPassword())) {
-            recordLoginFail(accountFailKey);
+            // 账号维度已在上方占位，这里只累加 IP 维度
             recordLoginFail(ipFailKey);
             throw new BusinessException(ResultCode.LOGIN_FAILED);
         }
 
         if (Constants.STATUS_DISABLED.equals(user.getStatus())) {
+            // 密码正确但账号被禁用：不属于密码错误，回退账号计数
+            releaseLoginAttempt(accountFailKey);
             throw new BusinessException(ResultCode.ACCOUNT_DISABLED);
         }
 
@@ -109,6 +121,8 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
         // IP 维度计数不在成功时清零：它统计的是该来源的整体可疑程度，
         // 只在窗口期自然过期，否则攻击者用已知的正确账号即可反复重置计数
         stringRedisTemplate.delete(accountFailKey);
+        // 计数键删除后必须同步摘除索引成员，否则管理端会留下「计数为空」的幽灵记录
+        stringRedisTemplate.opsForZSet().remove(RedisKeys.LOGIN_FAIL_INDEX, accountFailKey);
         cacheUserExtension(user);
 
         String token = tokenProvider.generateToken(user.getId(), user.getUsername(), user.getRole());
@@ -147,28 +161,64 @@ public class SysUserServiceImpl extends ServiceImpl<SysUserMapper, SysUser> impl
     }
 
     /**
-     * 记录一次登录失败，用于锁定判定。
+     * 累加一次登录尝试，返回累加后的次数。
      *
-     * <p>失败次数累加 1；若本次为首次失败（计数为 1），
-     * 则设置 {@code LOCK_MINUTES} 分钟的过期时间作为锁定窗口。
+     * <p>失败次数累加 1；若本次为首次累加（计数为 1），
+     * 则设置 {@code LOGIN_LOCK_MINUTES} 分钟的过期时间作为锁定窗口。
      * 窗口内失败次数达到阈值后被临时锁定，待 Key 过期后自动解锁。</p>
      *
-     * <p>计数与设置过期时间由 {@code lua/record_login_fail.lua} 在同一次
-     * Redis 执行中完成。若拆为两条命令，一旦在两者之间发生连接中断，
-     * Key 将已创建却未设置 TTL，导致账号被永久锁定。</p>
+     * <p>计数、TTL 与「失败计数索引」的登记由 {@code lua/record_login_fail.lua}
+     * 在同一次 Redis 执行中完成。若拆为多条命令，一旦在中间发生连接中断，
+     * Key 将已创建却未设置 TTL，导致账号被永久锁定；索引与计数也可能不一致。</p>
      *
-     * <p>脚本仅在首次失败时设置过期时间，后续失败不续期，
-     * 避免攻击者通过慢速重试无限延长尝试窗口。</p>
+     * <p><b>返回值用于并发控制</b>：调用方先累加再判断是否超过阈值，
+     * 依赖 Redis 单线程执行 INCR 的原子性，避免「先读后写」被并发绕过。</p>
+     *
+     * @param failKey 登录失败计数在 Redis 中的键
+     * @return 累加后的次数；脚本异常时返回 0（按未超限处理，不阻断登录）
+     */
+    private long recordLoginFail(String failKey) {
+        // 过期时间以秒为单位传入脚本（ARGV 仅接受字符串）
+        long expireSeconds = Constants.LOGIN_LOCK_MINUTES * 60;
+        List<String> keys = Arrays.asList(failKey, RedisKeys.LOGIN_FAIL_INDEX);
+        Long count = stringRedisTemplate.execute(
+                recordLoginFailScript,
+                keys,
+                String.valueOf(expireSeconds),
+                String.valueOf(System.currentTimeMillis()));
+        return count == null ? 0L : count;
+    }
+
+    /**
+     * 回退一次「占位」的登录尝试。
+     *
+     * <p>用于密码尚未校验就提前返回的分支（来源 IP 被限、账号被禁用），
+     * 避免把非密码错误计入该账号的失败次数。</p>
      *
      * @param failKey 登录失败计数在 Redis 中的键
      */
-    private void recordLoginFail(String failKey) {
-        // 过期时间以秒为单位传入脚本（ARGV 仅接受字符串）
-        long expireSeconds = LOCK_MINUTES * 60;
-        stringRedisTemplate.execute(
-                recordLoginFailScript,
-                Collections.singletonList(failKey),
-                String.valueOf(expireSeconds));
+    private void releaseLoginAttempt(String failKey) {
+        try {
+            Long remaining = stringRedisTemplate.opsForValue().decrement(failKey);
+            if (remaining != null && remaining <= 0) {
+                // 回退后计数归零：键与索引一并清掉，否则会留下一条「0 次失败」的记录，
+                // 管理端列表里显示为无意义条目，且该键会继续存活到窗口结束
+                stringRedisTemplate.delete(failKey);
+                stringRedisTemplate.opsForZSet().remove(RedisKeys.LOGIN_FAIL_INDEX, failKey);
+            }
+        } catch (Exception e) {
+            // 回退失败不应阻断登录流程，最坏情况只是多算一次失败
+            log.warn("回退登录失败计数失败: key={}", failKey, e);
+        }
+    }
+
+    /**
+     * 账号因失败次数过多被锁定的统一异常。
+     */
+    private BusinessException accountLocked() {
+        return new BusinessException(ResultCode.ACCOUNT_DISABLED,
+                "登录失败次数过多，账号已临时锁定 " + Constants.LOGIN_LOCK_MINUTES
+                    + " 分钟；可稍后重试或联系管理员解除锁定");
     }
 
     /**
