@@ -1,18 +1,18 @@
 <template>
   <div class="page-container">
-    <div class="search-bar">
-      <el-input v-model="query.courseName" placeholder="课程名称" clearable style="width: 170px" @keyup.enter="handleSearch" />
-      <el-input v-model="query.courseCode" placeholder="课程编号" clearable style="width: 140px" @keyup.enter="handleSearch" />
-      <el-select v-model="query.semesterId" placeholder="学期" clearable style="width: 200px" @change="handleSearch">
+    <div ref="searchBarRef" class="search-bar">
+      <el-input v-model="query.courseName" class="filter-item" placeholder="课程名称" clearable @keyup.enter="handleSearch" />
+      <el-input v-model="query.courseCode" class="filter-item" placeholder="课程编号" clearable @keyup.enter="handleSearch" />
+      <el-select v-model="query.semesterId" class="filter-item" placeholder="学期" clearable @change="handleSearch">
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
-      <el-select v-model="query.deptId" placeholder="院系" clearable style="width: 180px" @change="handleSearch">
+      <el-select v-model="query.deptId" class="filter-item" placeholder="院系" clearable @change="handleSearch">
         <el-option v-for="d in departments" :key="d.id" :label="d.deptName" :value="d.id" />
       </el-select>
-      <el-select v-model="query.courseType" placeholder="类型" clearable style="width: 120px" @change="handleSearch">
+      <el-select v-model="query.courseType" class="filter-item" placeholder="类型" clearable @change="handleSearch">
         <el-option v-for="item in COURSE_TYPE_OPTIONS" :key="item.value" v-bind="item" />
       </el-select>
-      <el-select v-model="query.status" placeholder="状态" clearable style="width: 120px" @change="handleSearch">
+      <el-select v-model="query.status" class="filter-item" placeholder="状态" clearable @change="handleSearch">
         <el-option v-for="item in COURSE_STATUS_OPTIONS" :key="item.value" v-bind="item" />
       </el-select>
       <el-button type="primary" @click="handleSearch">查询</el-button>
@@ -21,28 +21,60 @@
 
     <el-card shadow="never">
       <div class="table-toolbar">
-        <div>
+        <div class="toolbar-left">
           <el-button type="primary" :icon="Plus" @click="openForm()">新增课程</el-button>
+          <el-button :icon="Upload" @click="importVisible = true">批量导入</el-button>
+          <ExcelExportButton
+            module="course"
+            title="课程"
+            :selected-ids="selection.map((item) => item.id)"
+            :params="exportParams"
+          />
+          <!-- 抢课模式特有：把余量与已选名单预热进 Redis，降低开放选课瞬间的数据库压力 -->
           <el-button :icon="Refresh" @click="openPreload">预热选课缓存</el-button>
-          <el-button @click="openSync">同步选课人数</el-button>
+          <el-button @click="openSync">重算选课人数</el-button>
+          <!-- 批量操作合并为一个下拉，避免按钮过多折行占用表格高度 -->
+          <el-dropdown trigger="click" :disabled="!selection.length" @command="handleBatchCommand">
+            <el-button :disabled="!selection.length">
+              批量操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="status-1">批量上架</el-dropdown-item>
+                <el-dropdown-item command="status-0">批量下架</el-dropdown-item>
+                <el-dropdown-item command="status-2">批量结课</el-dropdown-item>
+                <el-dropdown-item command="delete" divided>批量删除</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 项</span>
         </div>
-        <span class="text-muted">共 {{ total }} 门课程</span>
       </div>
 
-      <el-table v-loading="loading" :data="list" stripe>
-        <el-table-column prop="courseCode" label="课程编号" width="110" />
-        <el-table-column prop="courseName" label="课程名称" min-width="160" show-overflow-tooltip />
-        <el-table-column prop="teacherName" label="授课教师" width="100" />
-        <el-table-column prop="deptName" label="开课院系" width="170" show-overflow-tooltip />
-        <el-table-column prop="semesterName" label="学期" width="180" show-overflow-tooltip />
-        <el-table-column label="类型" width="85">
+      <el-table
+        v-loading="loading"
+        :data="list"
+        stripe
+        border
+        scrollbar-always-on
+        :height="tableHeight"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="45" fixed="left" align="center" />
+        <el-table-column prop="courseCode" label="课程编号" width="88" align="center" />
+        <el-table-column prop="courseName" label="课程名称" min-width="115" align="center" show-overflow-tooltip />
+        <el-table-column prop="teacherName" label="授课教师" width="82" align="center" />
+        <el-table-column prop="deptName" label="开课院系" min-width="105" align="center" show-overflow-tooltip />
+        <el-table-column prop="semesterName" label="学期" min-width="100" align="center" show-overflow-tooltip />
+        <el-table-column label="类型" width="58" align="center">
           <template #default="{ row }">
             <el-tag :type="courseTypeTag(row.courseType)" size="small">{{ courseTypeText(row.courseType) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="credit" label="学分" width="70" />
-        <el-table-column prop="hours" label="学时" width="70" />
-        <el-table-column label="选课情况" width="140">
+        <el-table-column label="学分/学时" width="85" align="center">
+          <template #default="{ row }">{{ row.credit }} / {{ row.hours }}</template>
+        </el-table-column>
+        <el-table-column label="选课情况" width="87" align="center">
           <template #default="{ row }">
             <div class="capacity-cell">
               <span>{{ row.selectedCount }} / {{ row.maxCapacity }}</span>
@@ -55,12 +87,12 @@
             </div>
           </template>
         </el-table-column>
-        <el-table-column label="状态" width="90">
+        <el-table-column label="状态" width="65" align="center">
           <template #default="{ row }">
             <el-tag :type="courseStatusTag(row.status)" size="small">{{ courseStatusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="200" fixed="right">
+        <el-table-column label="操作" width="110" fixed="right" align="center">
           <template #default="{ row }">
             <el-button link type="primary" @click="openForm(row)">编辑</el-button>
             <el-dropdown @command="(cmd) => handleCommand(cmd, row)">
@@ -260,12 +292,39 @@
           {{ detail.selectedCount || 0 }} / {{ detail.maxCapacity }}
         </el-descriptions-item>
         <el-descriptions-item label="状态">{{ courseStatusText(detail.status) }}</el-descriptions-item>
+        <el-descriptions-item label="开课学期">{{ detail.semesterName || '待定' }}</el-descriptions-item>
+        <el-descriptions-item label="考核方式">{{ examTypeText(detail.examType) || '—' }}</el-descriptions-item>
+        <el-descriptions-item label="是否可退选">
+          <el-tag :type="detail.selectable === 1 ? 'success' : 'info'" size="small">
+            {{ detail.selectable === 1 ? '可退选' : '不可退选' }}
+          </el-tag>
+        </el-descriptions-item>
         <el-descriptions-item label="教材" :span="2">{{ detail.textbook || '未指定' }}</el-descriptions-item>
         <el-descriptions-item label="课程简介" :span="2">{{ detail.introduce || '暂无' }}</el-descriptions-item>
       </el-descriptions>
+
+      <!-- 排课信息：编辑弹窗里可维护，详情这里同步只读展示 -->
+      <el-divider content-position="left">排课信息</el-divider>
+      <el-table v-loading="detailLoading" :data="detail.schedules || []" size="small" empty-text="暂无排课">
+        <el-table-column label="星期" width="80">
+          <template #default="{ row }">{{ DAY_LABELS[row.dayOfWeek - 1] || '待定' }}</template>
+        </el-table-column>
+        <el-table-column label="节次" width="110" align="center">
+          <template #default="{ row }">第 {{ row.startSection }} - {{ row.endSection }} 节</template>
+        </el-table-column>
+        <el-table-column label="周次" width="110" align="center">
+          <template #default="{ row }">{{ row.startWeek }} - {{ row.endWeek }} 周</template>
+        </el-table-column>
+        <el-table-column label="周次类型" width="90" align="center">
+          <template #default="{ row }">{{ weekTypeText(row.weekType) }}</template>
+        </el-table-column>
+        <el-table-column label="教室" min-width="120">
+          <template #default="{ row }">{{ scheduleRoom(row) }}</template>
+        </el-table-column>
+      </el-table>
     </el-dialog>
 
-    <!-- 缓存预热弹窗 -->
+    <!-- 缓存预热弹窗（抢课模式） -->
     <el-dialog v-model="preloadVisible" title="预热选课缓存" width="520px" :close-on-click-modal="false">
       <el-alert
         type="info"
@@ -292,38 +351,43 @@
       </template>
     </el-dialog>
 
-    <!-- 同步选课人数弹窗 -->
-    <el-dialog v-model="syncVisible" title="同步选课人数" width="520px" :close-on-click-modal="false">
+    <!-- 重算选课人数弹窗 -->
+    <el-dialog v-model="syncVisible" title="重算选课人数" width="520px" :close-on-click-modal="false">
       <el-alert
         type="warning"
         :closable="false"
         show-icon
-        title="同步说明"
-        description="将按选课记录重新统计各课程的已选人数，并覆盖缓存的余量数据。当页面显示的余量与实际人数不一致时使用。"
+        title="重算说明"
+        description="将按选课记录重新统计各课程的已选人数，并写回课程的已选人数字段。当页面显示的名额与实际人数不一致时使用。"
       />
-      <p class="text-muted mt-16">同步过程可能耗时较长，请勿重复提交。</p>
+      <p class="text-muted mt-16">重算过程可能耗时较长，请勿重复提交。</p>
 
       <template #footer>
         <el-button @click="syncVisible = false">取消</el-button>
-        <el-button type="primary" :loading="syncing" @click="doSync">确定同步</el-button>
+        <el-button type="primary" :loading="syncing" @click="doSync">确定重算</el-button>
       </template>
     </el-dialog>
+
+    <ExcelImportDialog v-model="importVisible" module="course" title="课程" @imported="loadData" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Refresh, ArrowDown } from '@element-plus/icons-vue'
+import { Plus, Refresh, ArrowDown, Upload } from '@element-plus/icons-vue'
 import {
-  pageCourses, createCourse, updateCourse, deleteCourse, updateCourseStatus,
+  pageCourses, getCourseDetail, createCourse, updateCourse, deleteCourse, updateCourseStatus,
   preloadCourseCache, syncSelectionCount, listDepartments, listTeacherOptions, listClassrooms,
-  listSemesterOptions
+  listSemesterOptions, batchCourseStatus, batchDeleteCourses
 } from '@/api/admin'
 import {
   COURSE_TYPE_OPTIONS, COURSE_STATUS_OPTIONS, EXAM_TYPE_OPTIONS, WEEK_TYPE_OPTIONS, DAY_LABELS,
-  courseTypeText, courseTypeTag, courseStatusText, courseStatusTag
+  courseTypeText, courseTypeTag, courseStatusText, courseStatusTag, weekTypeText, examTypeText
 } from '@/utils/dict'
+import { confirmBatch, notifyBatchResult } from '@/utils/batch'
+import ExcelImportDialog from '@/components/ExcelImportDialog.vue'
+import ExcelExportButton from '@/components/ExcelExportButton.vue'
 import { useAppStore } from '@/store/modules/app'
 
 defineOptions({ name: 'AdminCourses' })
@@ -339,6 +403,9 @@ const syncing = ref(false)
 const preloadVisible = ref(false)
 const syncVisible = ref(false)
 const preloadSemesterId = ref(null)
+
+const importVisible = ref(false)
+const selection = ref([])
 
 const list = ref([])
 const total = ref(0)
@@ -357,6 +424,19 @@ const query = reactive({
   courseType: '',
   status: null
 })
+
+/**
+ * 导出用的筛选条件：与列表查询同源。
+ * 只取筛选字段，不带分页参数——导出的是「全部符合条件的记录」而不是当前页。
+ */
+const exportParams = computed(() => ({
+  courseName: query.courseName,
+  courseCode: query.courseCode,
+  semesterId: query.semesterId,
+  deptId: query.deptId,
+  courseType: query.courseType,
+  status: query.status
+}))
 
 const formRef = ref()
 const form = reactive({
@@ -390,10 +470,61 @@ const rules = {
 }
 
 const detail = reactive({})
+const detailLoading = ref(false)
+
+// 筛选条件多，窄窗口会换成两行甚至三行，搜索栏高度不固定：
+// 按实际高度算表格，页面才不会被顶出滚动条
+const searchBarRef = ref()
+const tableHeight = ref(400)
+
+function measureTableHeight() {
+  const bar = searchBarRef.value
+  if (!bar) return
+  // 用内容区实际可视高度：课程列多会出现横向滚动条，它会占掉一部分高度，
+  // 用 window.innerHeight 计算会多算这一截，导致页面被顶出纵向滚动条
+  const main = bar.closest('.el-main')
+  const available = main ? main.clientHeight : window.innerHeight - 56
+  // 工具栏按钮多时会换行，高度不固定，实测高度（含 12px 下边距）后再算，
+  // 否则按单行 44px 估算会多算一行按钮的高度，把页面顶出外层滚动条
+  const toolbar = bar.closest('.page-container')?.querySelector('.table-toolbar')
+  const toolbarHeight = (toolbar?.offsetHeight || 32) + 12
+  // 页面上下内边距 32 + 搜索栏下边距 16 + 卡片内边距 40 与上下边框 2 + 分页 52
+  const fixed = 32 + 16 + 42 + 52
+  tableHeight.value = Math.max(120, available - fixed - toolbarHeight - bar.offsetHeight)
+}
+
+let mainObserver = null
+let toolbarObserver = null
 
 onMounted(async () => {
   await loadOptions()
-  loadData()
+  await loadData()
+  // 等表格渲染完再量：列宽撑出横向滚动条会改变内容区可视高度
+  await nextTick()
+  measureTableHeight()
+  window.addEventListener('resize', measureTableHeight)
+
+  const main = searchBarRef.value?.closest('.el-main')
+  if (main && typeof ResizeObserver !== 'undefined') {
+    // 横向滚动条出现/消失、公告条展示等都会改变内容区高度，跟着重算
+    mainObserver = new ResizeObserver(measureTableHeight)
+    mainObserver.observe(main)
+  }
+
+  const toolbar = searchBarRef.value?.closest('.page-container')?.querySelector('.table-toolbar')
+  if (toolbar && typeof ResizeObserver !== 'undefined') {
+    // 工具栏换行（按钮变多/窗口变窄）会改变自身高度，同样要重算表格高度
+    toolbarObserver = new ResizeObserver(measureTableHeight)
+    toolbarObserver.observe(toolbar)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', measureTableHeight)
+  mainObserver?.disconnect()
+  mainObserver = null
+  toolbarObserver?.disconnect()
+  toolbarObserver = null
 })
 
 async function loadOptions() {
@@ -450,6 +581,30 @@ function capacityPercent(row) {
   return Math.min(Math.round(((row.selectedCount || 0) / row.maxCapacity) * 100), 100)
 }
 
+function scheduleRoom(schedule) {
+  const room = `${schedule.building || ''}${schedule.roomNo || ''}`
+  return room || '—'
+}
+
+async function openDetail(row) {
+  Object.assign(detail, row, { schedules: [] })
+  detailVisible.value = true
+  detailLoading.value = true
+  try {
+    const { data: target } = await getCourseDetail(row.id)
+    // 拉取期间用户可能已关闭弹窗或切换到别的课程，过期响应直接丢弃
+    if (!detailVisible.value || detail.id !== row.id) return
+    detail.schedules = Array.isArray(target.schedules) ? target.schedules : []
+    // 列表行不携带 examType/selectable，从详情接口补齐，详情弹窗才能与编辑表单字段对齐
+    detail.examType = target.examType
+    detail.selectable = target.selectable
+  } catch {
+    // 详情拉取失败：保留列表行信息，排课区按「暂无排课」展示
+  } finally {
+    detailLoading.value = false
+  }
+}
+
 function addSchedule() {
   form.schedules.push({
     dayOfWeek: 1,
@@ -465,8 +620,7 @@ function addSchedule() {
 async function openForm(row) {
   formVisible.value = true
   if (row) {
-    const { data } = await pageCourses({ pageNum: 1, pageSize: 1, courseCode: row.courseCode })
-    const target = data.records?.[0] || row
+    const { data: target } = await getCourseDetail(row.id)
     Object.assign(form, {
       id: target.id,
       courseCode: target.courseCode,
@@ -485,13 +639,7 @@ async function openForm(row) {
       status: target.status,
       schedules: []
     })
-    // 加载已有排课
-    try {
-      const detailRes = await pageCourses({ pageNum: 1, pageSize: 1 })
-      void detailRes
-    } catch {
-      // 忽略
-    }
+    // 排课信息来自课程详情接口
     if (Array.isArray(target.schedules)) {
       form.schedules = target.schedules.map((s) => ({
         dayOfWeek: s.dayOfWeek,
@@ -554,8 +702,7 @@ async function submitForm() {
 
 function handleCommand(command, row) {
   if (command === 'detail') {
-    Object.assign(detail, row)
-    detailVisible.value = true
+    openDetail(row)
   } else if (command.startsWith('status-')) {
     const status = Number(command.split('-')[1])
     updateCourseStatus(row.id, status).then(() => {
@@ -573,6 +720,54 @@ function handleCommand(command, row) {
   }
 }
 
+function handleSelectionChange(rows) {
+  selection.value = rows || []
+}
+
+const BATCH_STATUS_TEXT = { 0: '下架', 1: '上架', 2: '结课' }
+
+/** 工具栏「批量操作」下拉统一入口：status-N 改状态，delete 走删除确认 */
+function handleBatchCommand(command) {
+  if (command === 'delete') {
+    handleBatchDelete()
+    return
+  }
+  handleBatchStatus(Number(command.split('-')[1]))
+}
+
+async function handleBatchStatus(status) {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(`确定对选中的 ${ids.length} 门课程批量${BATCH_STATUS_TEXT[status]}吗？`)
+  } catch {
+    return
+  }
+  const { data, message } = await batchCourseStatus(ids, status)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
+async function handleBatchDelete() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定删除选中的 ${ids.length} 门课程吗？已有人选课的课程会被跳过并返回原因。`,
+      '批量删除确认'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteCourses(ids)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
+/**
+ * 打开缓存预热弹窗。
+ *
+ * <p>默认学期取「列表当前筛选的学期」，其次取全局当前学期；
+ * 预热目标是 Redis 中的余量与已选名单，与抢课链路的 Lua 脚本共用同一批 Key。</p>
+ */
 function openPreload() {
   preloadSemesterId.value = query.semesterId || appStore.currentSemester?.id || null
   preloadVisible.value = true
@@ -601,7 +796,7 @@ async function doSync() {
   try {
     await syncSelectionCount()
     syncVisible.value = false
-    ElMessage.success('选课人数同步完成')
+    ElMessage.success('选课人数重算完成')
     await loadData()
   } catch {
     // 执行失败已由拦截器提示
@@ -612,6 +807,16 @@ async function doSync() {
 </script>
 
 <style lang="scss" scoped>
+/* 筛选控件按剩余宽度自适应：宽屏下一行排满，不再因固定宽度折成两行挤占表格高度 */
+.filter-item {
+  flex: 1 1 130px;
+  min-width: 110px;
+}
+
+.search-bar :deep(.el-button) {
+  flex: 0 0 auto;
+}
+
 .capacity-cell {
   span {
     font-size: 12.5px;

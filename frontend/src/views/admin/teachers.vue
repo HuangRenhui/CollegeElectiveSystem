@@ -14,14 +14,40 @@
 
     <el-card shadow="never">
       <div class="table-toolbar">
-        <div>
+        <div class="toolbar-left">
           <el-button type="primary" :icon="Plus" @click="openForm()">新增教师</el-button>
-          <span class="text-muted" style="margin-left: 12px">新建账号的初始密码为 123456</span>
+          <el-button :icon="Upload" @click="importVisible = true">批量导入</el-button>
+          <ExcelExportButton
+            module="teacher"
+            title="教师"
+            :selected-ids="selection.map((item) => item.id)"
+            :params="exportParams"
+          />
+          <el-divider direction="vertical" />
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(1)">批量启用</el-button>
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(0)">批量禁用</el-button>
+          <el-button :disabled="!selection.length" @click="handleBatchResetPassword">批量重置密码</el-button>
+          <el-button type="danger" plain :disabled="!selection.length" @click="handleBatchDelete">
+            批量删除
+          </el-button>
+          <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 项</span>
+          <!-- 初始密码说明收进提示图标，悬停查看，避免占用工具栏空间 -->
+          <el-tooltip v-else content="新建账号的初始密码为 123456" placement="top">
+            <el-icon class="toolbar-hint"><InfoFilled /></el-icon>
+          </el-tooltip>
         </div>
-        <span class="text-muted">共 {{ total }} 名教师</span>
       </div>
 
-      <el-table v-loading="loading" :data="list" stripe>
+      <el-table
+        v-loading="loading"
+        :data="list"
+        stripe
+        border
+        scrollbar-always-on
+        height="calc(100vh - 310px)"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column prop="teacherNo" label="工号" width="130" />
         <el-table-column prop="realName" label="姓名" width="110" />
         <el-table-column label="性别" width="80">
@@ -164,17 +190,22 @@
         <el-button type="primary" :loading="resetting" @click="submitResetPassword">确定重置</el-button>
       </template>
     </el-dialog>
+
+    <ExcelImportDialog v-model="importVisible" module="teacher" title="教师" @imported="loadData" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, Upload, InfoFilled } from '@element-plus/icons-vue'
 import {
   pageTeachers, createTeacher, updateTeacher, deleteTeacher, updateTeacherStatus, listDepartments,
-  resetUserPassword
+  resetUserPassword, batchTeacherStatus, batchResetTeacherPassword, batchDeleteTeachers
 } from '@/api/admin'
+import { confirmBatch, notifyBatchResult } from '@/utils/batch'
+import ExcelImportDialog from '@/components/ExcelImportDialog.vue'
+import ExcelExportButton from '@/components/ExcelExportButton.vue'
 import { genderText, userStatusText, userStatusTag, GENDER_OPTIONS, TITLE_OPTIONS } from '@/utils/dict'
 
 defineOptions({ name: 'AdminTeachers' })
@@ -192,11 +223,21 @@ const pwdMode = ref('default')
 const pwdTarget = reactive({})
 const pwdForm = reactive({ newPassword: '' })
 
+const importVisible = ref(false)
+const selection = ref([])
+
 const list = ref([])
 const total = ref(0)
 const departments = ref([])
 
 const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', deptId: null, title: '' })
+
+/** 导出用的筛选条件：与列表查询同源，不含分页参数 */
+const exportParams = computed(() => ({
+  keyword: query.keyword,
+  deptId: query.deptId,
+  title: query.title
+}))
 
 const formRef = ref()
 const form = reactive({
@@ -307,6 +348,56 @@ async function toggleStatus(row) {
   loadData()
 }
 
+// ---------------- 批量操作 ----------------
+
+function handleSelectionChange(rows) {
+  selection.value = rows || []
+}
+
+async function handleBatchStatus(status) {
+  const ids = selection.value.map((row) => row.id)
+  const action = status === 1 ? '启用' : '禁用'
+  try {
+    await confirmBatch(
+      `确定${action}选中的 ${ids.length} 名教师账号吗？${status === 0 ? '禁用后教师将立即被踢下线。' : ''}`
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchTeacherStatus(ids, status)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
+async function handleBatchResetPassword() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定把选中的 ${ids.length} 名教师密码重置为初始密码 ${DEFAULT_PASSWORD} 吗？`,
+      '批量重置密码'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchResetTeacherPassword(ids)
+  notifyBatchResult(data, message)
+}
+
+async function handleBatchDelete() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(
+      `确定删除选中的 ${ids.length} 名教师吗？仍有授课任务的教师会被跳过并返回原因。`,
+      '批量删除确认'
+    )
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteTeachers(ids)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
 function handleResetPassword(row) {
   if (!row.userId) {
     ElMessage.warning('该教师未关联登录账号，无法重置密码')
@@ -354,6 +445,21 @@ function handleDelete(row) {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
+/* 工具栏提示图标：鼠标悬停显示初始密码说明 */
+.toolbar-hint {
+  color: #909399;
+  cursor: help;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
+}
+
 .form-tip {
   font-size: 12px;
   color: #909399;
