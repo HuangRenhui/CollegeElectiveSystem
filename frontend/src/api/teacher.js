@@ -5,6 +5,11 @@ export function listMyCourses(params) {
   return request({ url: '/teacher/courses', method: 'get', params })
 }
 
+/** 课程详情（含排课明细，仅限本人授课课程） */
+export function getTeacherCourse(courseId) {
+  return request({ url: `/teacher/courses/${courseId}`, method: 'get' })
+}
+
 /** 课程学生名单（分页） */
 export function listCourseStudents(courseId, params) {
   return request({ url: `/teacher/courses/${courseId}/students`, method: 'get', params })
@@ -25,14 +30,39 @@ export function inputGrades(data) {
   return request({ url: '/teacher/grades/input', method: 'post', data })
 }
 
-/** 发布课程成绩 */
-export function publishGrades(courseId) {
-  return request({ url: `/teacher/courses/${courseId}/grades/publish`, method: 'post' })
+/**
+ * 发布课程成绩
+ * @param {Array<number>} [studentIds] 指定学生；不传则发布整门课的全部草稿
+ */
+export function publishGrades(courseId, studentIds) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/publish`,
+    method: 'post',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined
+  })
 }
 
-/** 撤回成绩发布 */
-export function revokeGrades(courseId) {
-  return request({ url: `/teacher/courses/${courseId}/grades/revoke`, method: 'post' })
+/** 撤回成绩发布，支持指定学生；不传则撤回整门课 */
+export function revokeGrades(courseId, studentIds) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/revoke`,
+    method: 'post',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined
+  })
+}
+
+/** 单生成绩更正：只把该生成绩撤回为草稿，须填原因 */
+export function revokeStudentGrade(courseId, gradeId, data) {
+  return request({
+    url: `/teacher/courses/${courseId}/grades/${gradeId}/revoke`,
+    method: 'post',
+    data
+  })
+}
+
+/** 成绩更正记录（按时间倒序） */
+export function listGradeChangeLogs(courseId, params) {
+  return request({ url: `/teacher/courses/${courseId}/grade-change-logs`, method: 'get', params })
 }
 
 /** 教师课表 */
@@ -43,10 +73,11 @@ export function getMyTimetable(params) {
 // ============================ Excel 导出 ============================
 
 /** 导出课程成绩单（Excel，含草稿）。responseType 必须为 blob，否则文件损坏。 */
-export function exportCourseGradeSheet(courseId) {
+export function exportCourseGradeSheet(courseId, studentIds) {
   return request({
     url: `/teacher/courses/${courseId}/grade-sheet/export`,
     method: 'get',
+    params: studentIds?.length ? { studentIds: studentIds.join(',') } : undefined,
     responseType: 'blob'
   })
 }
@@ -57,6 +88,19 @@ export function exportCourseSelections(courseId) {
     url: `/teacher/courses/${courseId}/selections/export`,
     method: 'get',
     responseType: 'blob'
+  })
+}
+
+/** 导入成绩（解析导出的成绩单，只返回预览行，不落库） */
+export function importCourseGrades(courseId, file) {
+  const formData = new FormData()
+  formData.append('file', file)
+  // 不手动设置 Content-Type：axios 检测到 FormData 时会交给浏览器补 boundary
+  return request({
+    url: `/teacher/courses/${courseId}/grades/import`,
+    method: 'post',
+    data: formData,
+    timeout: 60000
   })
 }
 
