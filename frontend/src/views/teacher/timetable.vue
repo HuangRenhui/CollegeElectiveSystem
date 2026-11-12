@@ -1,7 +1,7 @@
 <template>
   <div class="page-container">
     <div class="search-bar">
-      <el-select v-model="semesterId" placeholder="选择学期" clearable style="width: 230px" @change="loadData">
+      <el-select v-model="semesterId" placeholder="选择学期" style="width: 230px" @change="loadData">
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
       <el-button type="primary" @click="loadData">刷新课表</el-button>
@@ -9,31 +9,33 @@
       <el-tag type="info" effect="plain">共 {{ timetableList.length }} 个教学时段</el-tag>
     </div>
 
-    <el-card shadow="never" v-loading="loading">
-      <template #header><span>教学课表</span></template>
+    <!-- 标题与面包屑重复，去掉卡片头，课表直接铺满卡片 -->
+    <el-card shadow="never" v-loading="loading" class="timetable-card">
+      <!-- 课表在卡片内滚动，列头 sticky 固定在顶部，页面本身不再出现外层滚动条 -->
+      <div class="timetable-scroll">
+        <div class="timetable-grid">
+          <div class="timetable-grid__header">节次</div>
+          <div v-for="day in DAY_LABELS" :key="day" class="timetable-grid__header">{{ day }}</div>
 
-      <div class="timetable-grid">
-        <div class="timetable-grid__header">节次</div>
-        <div v-for="day in DAY_LABELS" :key="day" class="timetable-grid__header">{{ day }}</div>
-
-        <template v-for="section in maxSection" :key="section">
-          <div class="timetable-grid__section">
-            <div>
-              <div>第{{ section }}节</div>
-              <div style="font-size: 10px; font-weight: 400">{{ SECTION_TIMES[section - 1] }}</div>
+          <template v-for="section in maxSection" :key="section">
+            <div class="timetable-grid__section">
+              <div>
+                <div>第{{ section }}节</div>
+                <div style="font-size: 10px; font-weight: 400">{{ SECTION_TIMES[section - 1] }}</div>
+              </div>
             </div>
-          </div>
-          <div v-for="day in 7" :key="`${day}-${section}`" class="timetable-grid__cell">
-            <div
-              v-if="cellCourse(day, section)"
-              class="timetable-grid__course"
-              :style="{ background: courseColor(cellCourse(day, section).courseId) }"
-            >
-              <strong>{{ cellCourse(day, section).courseName }}</strong>
-              <div>{{ cellCourse(day, section).location }}</div>
+            <div v-for="day in 7" :key="`${day}-${section}`" class="timetable-grid__cell">
+              <div
+                v-if="cellCourse(day, section)"
+                class="timetable-grid__course"
+                :style="{ background: courseColor(cellCourse(day, section).courseId) }"
+              >
+                <strong>{{ cellCourse(day, section).courseName }}</strong>
+                <div>{{ cellCourse(day, section).location }}</div>
+              </div>
             </div>
-          </div>
-        </template>
+          </template>
+        </div>
       </div>
 
       <el-empty v-if="!loading && !timetableList.length" description="本学期暂无教学安排" />
@@ -61,10 +63,9 @@ onMounted(async () => {
   try {
     const { data } = await listSemesterOptions()
     semesters.value = data || []
-    const currentSemester = (data || []).find((item) => item.isCurrent === 1)
-    if (currentSemester) {
-      semesterId.value = currentSemester.id
-    }
+    // 默认选中当前学期；未设置当前学期时退回列表首项（后端按当前学期优先、开学时间倒序返回）
+    const currentSemester = semesters.value.find((item) => item.isCurrent === 1)
+    semesterId.value = currentSemester?.id ?? semesters.value[0]?.id ?? null
   } catch {
     semesters.value = []
   }
@@ -99,5 +100,38 @@ function courseColor(courseId) {
 <style lang="scss" scoped>
 .search-bar__spacer {
   flex: 1;
+}
+
+/* 卡片撑满视口剩余高度，滚动只发生在课表内部 */
+.page-container > .timetable-card {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.page-container > .timetable-card :deep(.el-card__body) {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.timetable-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 原样式 overflow:hidden 会形成滚动容器，导致 sticky 失效，这里放开 */
+.timetable-grid {
+  overflow: visible;
+}
+
+/* 列头固定在课表滚动区域顶部 */
+.timetable-grid__header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 </style>

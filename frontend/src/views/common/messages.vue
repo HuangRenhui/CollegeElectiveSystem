@@ -2,8 +2,13 @@
   <div class="messages-page">
     <el-card shadow="never">
       <template #header>
+        <!-- 标题与面包屑重复，去掉；筛选与阅读操作合并到同一行 -->
         <div class="card-header">
-          <span>消息中心</span>
+          <el-radio-group v-model="readFilter" @change="handleFilterChange">
+            <el-radio-button value="ALL">全部</el-radio-button>
+            <el-radio-button value="UNREAD">未读</el-radio-button>
+            <el-radio-button value="READ">已读</el-radio-button>
+          </el-radio-group>
           <div class="card-header__actions">
             <el-tag v-if="unreadCount > 0" type="danger" effect="plain" size="small">
               {{ unreadCount }} 条未读
@@ -19,14 +24,6 @@
           </div>
         </div>
       </template>
-
-      <div class="toolbar">
-        <el-radio-group v-model="readFilter" @change="handleFilterChange">
-          <el-radio-button value="ALL">全部</el-radio-button>
-          <el-radio-button value="UNREAD">未读</el-radio-button>
-          <el-radio-button value="READ">已读</el-radio-button>
-        </el-radio-group>
-      </div>
 
       <div v-loading="loading" class="message-list">
         <div
@@ -190,16 +187,13 @@ function msgTypeTag(type) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
 
   &__actions {
     display: flex;
     align-items: center;
     gap: 10px;
   }
-}
-
-.toolbar {
-  margin-bottom: 12px;
 }
 
 .message-list {

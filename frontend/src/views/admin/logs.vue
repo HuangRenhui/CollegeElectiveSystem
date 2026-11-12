@@ -2,13 +2,24 @@
   <div class="page-container">
     <div class="search-bar">
       <el-input v-model="query.keyword" placeholder="账号 / 操作 / 接口" clearable style="width: 220px" @keyup.enter="handleSearch" />
-      <el-input v-model="query.module" placeholder="业务模块" clearable style="width: 160px" @keyup.enter="handleSearch" />
+      <!-- 业务模块走下拉：选项来自日志表实际出现过的模块，避免手打错字导致查不到 -->
+      <el-select
+        v-model="query.module"
+        placeholder="业务模块"
+        clearable
+        filterable
+        style="width: 160px"
+        @change="handleSearch"
+      >
+        <el-option v-for="item in moduleOptions" :key="item" :label="item" :value="item" />
+      </el-select>
       <el-select v-model="query.success" placeholder="执行结果" clearable style="width: 140px" @change="handleSearch">
         <el-option label="成功" :value="1" />
         <el-option label="失败" :value="0" />
       </el-select>
       <el-button type="primary" @click="handleSearch">查询</el-button>
       <el-button @click="handleReset">重置</el-button>
+      <el-button :icon="Refresh" :loading="loading" @click="loadData">刷新</el-button>
       <div class="search-bar__spacer"></div>
       <el-button type="danger" plain :icon="Delete" :loading="cleaning" @click="handleClean">
         清理 90 天前日志
@@ -16,25 +27,19 @@
     </div>
 
     <el-card shadow="never">
-      <template #header>
-        <div class="card-header">
-          <span>操作日志（{{ total }} 条）</span>
-          <el-button link type="primary" @click="loadData">刷新</el-button>
-        </div>
-      </template>
-
-      <el-table v-loading="loading" :data="list" stripe>
+      <el-table
+        v-loading="loading"
+        :data="list"
+        class="logs-table"
+        stripe
+        border
+        scrollbar-always-on
+        height="100%"
+      >
         <el-table-column prop="username" label="操作人" width="110" />
         <el-table-column prop="module" label="模块" width="110" />
         <el-table-column prop="operation" label="操作" width="150" />
         <el-table-column prop="requestUri" label="请求地址" min-width="200" show-overflow-tooltip />
-        <el-table-column prop="method" label="方法" min-width="220" show-overflow-tooltip />
-        <el-table-column prop="ip" label="IP" width="130" />
-        <el-table-column label="耗时" width="100">
-          <template #default="{ row }">
-            <span :class="{ 'text-danger': row.costTime > 1000 }">{{ row.costTime }} ms</span>
-          </template>
-        </el-table-column>
         <el-table-column label="结果" width="90">
           <template #default="{ row }">
             <el-tag :type="row.success === 1 ? 'success' : 'danger'" size="small">
@@ -42,6 +47,13 @@
             </el-tag>
           </template>
         </el-table-column>
+        <el-table-column label="耗时" width="100">
+          <template #default="{ row }">
+            <span :class="{ 'text-danger': row.costTime > 1000 }">{{ row.costTime }} ms</span>
+          </template>
+        </el-table-column>
+        <el-table-column prop="method" label="方法" min-width="220" show-overflow-tooltip />
+        <el-table-column prop="ip" label="IP" width="130" />
         <el-table-column prop="createTime" label="操作时间" width="165" />
         <el-table-column label="详情" width="80" fixed="right">
           <template #default="{ row }">
@@ -94,8 +106,8 @@
 <script setup>
 import { onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Delete } from '@element-plus/icons-vue'
-import { pageLogs, cleanLogs } from '@/api/admin'
+import { Delete, Refresh } from '@element-plus/icons-vue'
+import { pageLogs, cleanLogs, listLogModules } from '@/api/admin'
 
 defineOptions({ name: 'AdminLogs' })
 
@@ -105,10 +117,25 @@ const detailVisible = ref(false)
 const list = ref([])
 const total = ref(0)
 const current = ref({})
+/** 业务模块下拉选项：后端返回日志表中实际出现过的模块 */
+const moduleOptions = ref([])
 
 const query = reactive({ pageNum: 1, pageSize: 20, keyword: '', module: '', success: null })
 
-onMounted(loadData)
+onMounted(() => {
+  loadModules()
+  loadData()
+})
+
+/** 加载模块下拉：失败时降级为空列表，不影响日志列表本身 */
+async function loadModules() {
+  try {
+    const { data } = await listLogModules()
+    moduleOptions.value = data || []
+  } catch {
+    moduleOptions.value = []
+  }
+}
 
 async function loadData() {
   loading.value = true
@@ -160,8 +187,19 @@ function handleClean() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 .search-bar__spacer {
   flex: 1;
+}
+
+/* 表格吃满卡片剩余高度，避免底部留白 */
+.page-container .logs-table {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .log-pre {

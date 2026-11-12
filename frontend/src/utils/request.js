@@ -8,10 +8,15 @@ import { calibrate } from '@/utils/serverTime'
 
 NProgress.configure({ showSpinner: false, minimum: 0.15 })
 
+/**
+ * 不在这里写死 Content-Type：
+ * axios 会按 body 类型自动设置（对象 → application/json；FormData → 留给浏览器补
+ * multipart boundary）。一旦全局写死 application/json，文件上传会被后端拒成
+ * 「Current request is not a multipart request」。
+ */
 const service = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || '/api',
-  timeout: 20000,
-  headers: { 'Content-Type': 'application/json;charset=UTF-8' }
+  timeout: 20000
 })
 
 /** 是否已弹出登录失效提示，避免并发请求重复弹窗 */
@@ -145,12 +150,23 @@ function handleUnauthorized(message) {
     })
 }
 
+/**
+ * 跳转登录页。
+ *
+ * <p>这里必须整页跳转，不能只在 SPA 内 router.replace：401 往往发生在别的
+ * 导航还没结束的时候，两次导航互相取消后会出现「地址栏已经是 /login、
+ * router.currentRoute 也是 /login，但页面仍渲染旧 Layout」的僵死状态。
+ * 整页跳转虽然多一次加载，但能保证路由、应用状态与渲染三者一致。</p>
+ */
 function redirectToLogin() {
-  const currentPath = router.currentRoute.value.fullPath
-  router.replace({
-    path: '/login',
-    query: currentPath && currentPath !== '/login' ? { redirect: currentPath } : {}
-  })
+  const current = router.currentRoute.value
+  // 守卫失败时可能已经把地址改成 /login，此时沿用其中的 redirect，
+  // 避免再包一层变成 /login?redirect=/login?redirect=...
+  const redirectFrom = current.path === '/login'
+    ? (typeof current.query.redirect === 'string' ? current.query.redirect : '')
+    : current.fullPath
+  const query = redirectFrom ? `?redirect=${encodeURIComponent(redirectFrom)}` : ''
+  window.location.replace(`/login${query}`)
 }
 
 export default service
