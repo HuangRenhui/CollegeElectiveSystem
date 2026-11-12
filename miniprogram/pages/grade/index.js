@@ -37,8 +37,9 @@ Page({
       const list = (await commonApi.listSemesterOptions()) || []
       // 成绩页允许查看全部学期，因此插入一个空选项
       const semesters = [{ id: null, semesterName: '全部学期' }].concat(list)
+      // 与 Web 端一致：默认选中当前学期，没有当前学期时退回第一个学期
       const currentIndex = list.findIndex((item) => item.isCurrent === 1)
-      const semesterIndex = currentIndex > -1 ? currentIndex + 1 : 0
+      const semesterIndex = currentIndex > -1 ? currentIndex + 1 : (list.length ? 1 : 0)
 
       this.setData({
         semesters,
