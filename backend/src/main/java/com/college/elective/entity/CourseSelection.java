@@ -86,4 +86,24 @@ public class CourseSelection extends BaseEntity {
     @Schema(description = "行政班级")
     @TableField(exist = false)
     private String className;
+
+    /**
+     * 当前记录是否可退选。
+     *
+     * <p>由后端按 {@code dropCourse} 的闸门逐条计算后回填，前端只负责渲染，
+     * 避免各页面各自复写一遍退选条件导致按钮与接口判定不一致。</p>
+     */
+    @Schema(description = "当前是否可退选（后端计算）")
+    @TableField(exist = false)
+    private Boolean dropAllowed;
+
+    /** 不可退选的具体原因；可退选时为 {@code null}，用于前端 tooltip 提示 */
+    @Schema(description = "不可退选原因（可退选时为空）")
+    @TableField(exist = false)
+    private String dropBlockReason;
+
+    /** 是否已提交该课程的评价（仅「已修完」课程有意义，用于操作列展示「去评价 / 已评价」） */
+    @Schema(description = "是否已提交评价")
+    @TableField(exist = false)
+    private Boolean reviewed;
 }

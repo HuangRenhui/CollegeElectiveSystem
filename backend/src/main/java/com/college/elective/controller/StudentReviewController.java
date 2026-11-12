@@ -20,7 +20,7 @@ import java.util.List;
 /**
  * 学生教学评价接口。
  *
- * <p>仅可评价本人「已修完」的课程；一课一评，公开前可修改与撤回。</p>
+ * <p>仅可评价本人「已修完」的课程；一课一评，提交后不可撤回，评价窗口内可修改。</p>
  *
  * @see com.college.elective.service.CourseReviewService
  */
@@ -58,21 +58,13 @@ public class StudentReviewController {
         return Result.success(reviewService.getMyReview(courseId));
     }
 
-    @Operation(summary = "撤回我的评价", description = "撤回后该课程重新回到待评价列表")
-    @OperationLog(module = "教学评价", operation = "撤回评价")
-    @DeleteMapping("/reviews/{id}")
-    public Result<Void> deleteMyReview(@PathVariable Long id) {
-        reviewService.deleteMyReview(id);
-        return Result.success("评价已撤回", null);
-    }
-
     @Operation(summary = "课程评价汇总", description = "平均分、各维度得分、参评人数")
     @GetMapping("/courses/{courseId}/review-summary")
     public Result<CourseReviewSummaryVO> reviewSummary(@PathVariable Long courseId) {
         return Result.success(reviewService.getCourseReviewSummary(courseId));
     }
 
-    @Operation(summary = "课程公开评价列表", description = "仅已公开评价，匿名脱敏")
+    @Operation(summary = "课程评价列表", description = "仅已公开评价，需评教结束且本人已评价该课程；姓名一律隐藏，只展示评分与内容")
     @GetMapping("/courses/{courseId}/reviews")
     public Result<PageResult<CourseReviewVO>> courseReviews(
             @PathVariable Long courseId,

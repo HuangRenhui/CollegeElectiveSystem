@@ -82,4 +82,16 @@ public class Semester extends BaseEntity {
         LocalDateTime now = LocalDateTime.now();
         return !now.isBefore(reviewStartTime) && !now.isAfter(reviewEndTime);
     }
+
+    /**
+     * 评价窗口是否已结束（用于「评教结束后才开放评价明细」）。
+     *
+     * <p><b>未配置结束时间视为不限制</b>，与 {@link #inReviewPeriod()} 保持一致，
+     * 返回 {@code true}，避免因教务漏配时间导致历史评价永远看不到。</p>
+     *
+     * @return true 表示已过评价截止时间
+     */
+    public boolean isReviewPeriodEnded() {
+        return reviewEndTime == null || LocalDateTime.now().isAfter(reviewEndTime);
+    }
 }

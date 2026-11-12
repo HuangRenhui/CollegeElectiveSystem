@@ -236,25 +236,6 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         return review == null ? null : toVO(review, true);
     }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void deleteMyReview(Long id) {
-        Long studentId = SecurityUtils.requireStudentId();
-        CourseReview review = getById(id);
-        BusinessException.throwIf(review == null, ResultCode.REVIEW_NOT_FOUND);
-        BusinessException.throwIf(!Objects.equals(review.getStudentId(), studentId),
-                ResultCode.FORBIDDEN, "无权撤回他人的评价");
-        BusinessException.throwIf(Constants.REVIEW_STATUS_HIDDEN.equals(review.getStatus()),
-                ResultCode.REVIEW_HIDDEN);
-
-        // 物理删除：CourseReview 未继承 BaseEntity（无 @TableLogic 的 deleted 字段），
-        // 因此 removeById 执行真实 DELETE，selection_id 唯一索引随之释放，
-        // 学生撤回后可重新提交该课程的评价
-        removeById(id);
-        log.info("学生撤回课程评价: studentId={}, reviewId={}, courseId={}",
-                studentId, id, review.getCourseId());
-    }
-
     // ============================ 课程维度查询 ============================
 
     @Override
@@ -269,14 +250,33 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
         Course course = courseMapper.selectCourseDetail(courseId);
         BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
 
+        // 评教窗口结束后才开放评价明细，避免评教期间互相影响
+        Semester semester = semesterMapper.selectById(course.getSemesterId());
+        BusinessException.throwIf(semester != null && !semester.isReviewPeriodEnded(),
+                ResultCode.REVIEW_WINDOW_CLOSED, "评价结束后才可查看本课程的评价");
+
+        // 「先评后看」：本人未提交该课程的评价时，不允许查看其他同学的明细
+        Long studentId = SecurityUtils.requireStudentId();
+        Long ownReviewCount = count(Wrappers.<CourseReview>lambdaQuery()
+                .eq(CourseReview::getStudentId, studentId)
+                .eq(CourseReview::getCourseId, courseId)
+                .eq(CourseReview::getSemesterId, course.getSemesterId()));
+        BusinessException.throwIf(ownReviewCount == 0,
+                ResultCode.FORBIDDEN, "提交本课程的评价后可查看其他同学的评价");
+
         IPage<CourseReview> page = page(new Page<>(pageNum, pageSize),
                 Wrappers.<CourseReview>lambdaQuery()
                         .eq(CourseReview::getCourseId, courseId)
                         .eq(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED)
                         .orderByDesc(CourseReview::getAverageScore)
                         .orderByDesc(CourseReview::getSubmitTime));
-        // 公开列表对所有人匿名，即使学生本人查看他人评价也不例外
-        return PageResult.of(page, review -> toVO(review, false));
+        // 学生查看课程评价：无论是否勾选匿名，姓名一律隐藏，只展示评分与内容
+        return PageResult.of(page, review -> {
+            CourseReviewVO vo = toVO(review, false);
+            vo.setStudentName(ANONYMOUS_NAME);
+            vo.setStuNo(null);
+            return vo;
+        });
     }
 
     // ============================ 教师端（只读） ============================
@@ -462,6 +462,27 @@ public class CourseReviewServiceImpl extends ServiceImpl<CourseReviewMapper, Cou
     /**
      * 校验管理员操作原因。
      */
+    @Override
+    public void validateOperationReason(String reason) {
+        validateReason(reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int publishAllReviews(Long semesterId, String reason) {
+        validateReason(reason);
+
+        // 只处理未公开的评价：已提交(1) 与 已隐藏(3) 一并公开；
+        // 已公开(2) 不重复处理，避免影响行数虚高、也让「公开 X 条」的口径准确
+        int updated = baseMapper.update(null, Wrappers.<CourseReview>lambdaUpdate()
+                .ne(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED)
+                .eq(semesterId != null, CourseReview::getSemesterId, semesterId)
+                .set(CourseReview::getStatus, Constants.REVIEW_STATUS_PUBLISHED));
+
+        log.info("管理员一键公开评价: semesterId={}, count={}, reason={}", semesterId, updated, reason);
+        return updated;
+    }
+
     private void validateReason(String reason) {
         BusinessException.throwIf(StrUtil.isBlank(reason)
                         || StrUtil.trim(reason).length() < Constants.REVIEW_REASON_MIN_LENGTH,

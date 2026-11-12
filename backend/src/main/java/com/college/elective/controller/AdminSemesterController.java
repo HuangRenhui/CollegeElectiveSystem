@@ -1,10 +1,12 @@
 package com.college.elective.controller;
 
 import com.college.elective.aspect.OperationLog;
+import com.college.elective.common.BatchRunner;
 import com.college.elective.common.PageResult;
 import com.college.elective.common.Result;
 import com.college.elective.entity.Semester;
 import com.college.elective.service.SemesterService;
+import com.college.elective.vo.BatchResultVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -66,5 +68,13 @@ public class AdminSemesterController {
     public Result<Void> delete(@PathVariable Long id) {
         semesterService.deleteSemester(id);
         return Result.success("删除成功", null);
+    }
+
+    @Operation(summary = "批量删除学期", description = "当前学期或已有课程/选课数据的学期会被跳过并返回原因")
+    @OperationLog(module = "学期管理", operation = "批量删除学期")
+    @PostMapping("/batch/delete")
+    public Result<BatchResultVO> batchDelete(@RequestBody List<Long> ids) {
+        BatchResultVO result = BatchRunner.run(ids, semesterService::deleteSemester);
+        return Result.success(result.summary("批量删除学期"), result);
     }
 }

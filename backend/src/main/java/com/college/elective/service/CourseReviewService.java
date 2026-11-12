@@ -83,15 +83,6 @@ public interface CourseReviewService extends IService<CourseReview> {
      */
     CourseReviewVO getMyReview(Long courseId);
 
-    /**
-     * 撤回（删除）当前学生的评价。
-     *
-     * <p>撤回后该课程重新回到待评价列表。已隐藏的评价不可撤回。</p>
-     *
-     * @param id 评价ID
-     */
-    void deleteMyReview(Long id);
-
     // ------------------------------ 课程维度查询 ------------------------------
 
     /**
@@ -150,4 +141,27 @@ public interface CourseReviewService extends IService<CourseReview> {
      * 查询评价统计。
      */
     ReviewStatisticsVO getReviewStatistics(Long semesterId);
+
+    /**
+     * 校验管理员操作原因（批量入口提前调用）。
+     *
+     * <p>批量接口若把原因校验留在逐条操作内部，原因为空或过短时
+     * 不是整体拒绝，而是「每条都失败」——既重复执行了 N 次校验，
+     * 也让接口返回「批量完成」的误导性提示。批量入口应先整体校验一次。</p>
+     *
+     * @param reason 操作原因（≥ 2 字）
+     */
+    void validateOperationReason(String reason);
+
+    /**
+     * 一键公开评价（管理员）。
+     *
+     * <p>将指定范围内所有「未公开」的评价（已提交 1、已隐藏 3）批量置为已公开 2，
+     * 已公开的评价不重复处理。用于学期末统一公开评教结果。</p>
+     *
+     * @param semesterId 学期ID（可选，为空则覆盖全部学期）
+     * @param reason     操作原因（≥ 2 字）
+     * @return 实际被公开的评价条数
+     */
+    int publishAllReviews(Long semesterId, String reason);
 }
