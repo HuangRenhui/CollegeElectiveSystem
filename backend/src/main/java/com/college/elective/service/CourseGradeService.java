@@ -23,8 +23,8 @@ import java.util.List;
  *       需先撤回发布。</li>
  *   <li><b>发布约束</b>：存在未录入总评成绩的学生时禁止发布。</li>
  *   <li><b>数据联动</b>：发布后将 {@code course_selection.status} 置为 2（已修完），
- *       并回写成绩到 {@code course_selection.score} 便于学生端快速展示；
- *       撤回时联动还原为 1（已选课）。</li>
+ *       并回写成绩到 {@code course_selection.score}；整门课撤回时还原为 1（已选课）
+ *       并清空分数，单生更正只清空分数、保留「已修完」。草稿阶段<b>不写</b> selection.score。</li>
  *   <li><b>权限校验</b>：教师仅能操作自己授课课程的成绩（管理员除外）。</li>
  * </ul>
  *
@@ -36,8 +36,8 @@ public interface CourseGradeService extends IService<CourseGrade> {
     /**
      * 教师批量录入成绩（保存为草稿）。
      *
-     * <p>逐条校验成绩取值范围（0-100）；已发布或已归档的记录需拒绝修改；
-     * 同时同步写入 {@code course_selection.score}。</p>
+     * <p>逐条校验成绩取值范围（0-100）；已发布或已归档的记录需拒绝修改。
+     * 草稿阶段<b>不回写</b> {@code course_selection.score}，发布时才写入。</p>
      *
      * @param dto 成绩录入参数
      */

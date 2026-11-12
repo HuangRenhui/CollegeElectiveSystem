@@ -103,7 +103,7 @@ public enum ResultCode {
     REVIEW_NOT_FOUND(6001, "评价记录不存在"),
     REVIEW_ALREADY_EXISTS(6002, "该课程已提交过评价"),
     REVIEW_NOT_ALLOWED(6003, "该课程尚未修完，暂无评价资格"),
-    REVIEW_CONTENT_ILLEGAL(6004, "评价评分需为 1-5 分，文字评价需 5-500 字"),
+    REVIEW_CONTENT_ILLEGAL(6004, "评价评分需为 1-5 分；文字评价可留空，填写时需 5-500 字"),
     REVIEW_HIDDEN(6005, "该评价已被管理员隐藏，无法修改"),
     REVIEW_WINDOW_CLOSED(6006, "当前不在评价开放时间内"),
 

@@ -69,8 +69,9 @@ import java.util.stream.Collectors;
  *
  * <h3>状态联动的连带影响</h3>
  * <p>成绩与选课记录通过 {@code course_grade.selection_id}（唯一键）一对一关联。
- * 录入阶段会把总评回写 {@code course_selection.score} 供学生端快速展示；
- * 发布与撤回阶段联动 {@code course_selection.status}（1-已选课 ⇄ 2-已修完），
+ * <b>草稿阶段不回写</b> {@code course_selection.score}（否则学生会被「已录分不可退课」误锁），
+ * 仅在发布时回写；整门课撤回会把 {@code course_selection.status} 退回 1（已选课），
+ * 单生更正只清空分数快照、保留 2（已修完）。
  * 而该状态同时是<b>教学评价「参评资格」</b>的判定依据，也是「我的选课」页
  * 「去评价」按钮的显示条件——<b>改动联动逻辑时需一并考虑评价模块</b>。</p>
  *
@@ -143,7 +144,8 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
      *  新增时初始化关联字段并置 {@code status = 0}（草稿）</li>
      *       <li>由<b>后端</b>计算总评与绩点（DTO 不接收总评，杜绝前端篡改）</li>
      *    <li>设置 {@code inputTime}、{@code inputBy} 后保存</li>
-     *       <li>把总评回写 {@code course_selection.score}，供学生端快速展示</li>
+     *       <li><b>不回写</b> {@code course_selection.score}：草稿成绩对学生不可见，
+     *  回写会误触发「已录分不可退课」的锁定</li>
      *     </ul>
      *   </li>
      * </ol>
@@ -558,11 +560,13 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
             .set(CourseGrade::getPublishTime, null));
         BusinessException.throwIf(updated == 0, ResultCode.DATA_CONFLICT);
 
-        // 1.1 联动选课记录：撤回发布后成绩对学生不可见，解除退课锁定
+        // 1.1 只清空选课上的分数快照，保持「已修完」状态
+        //     单生更正的语义是「分数改一改」，该生确实已修完：
+        //     回退为「已选课」会让课程重新出现在课表、重新参与冲突检测，
+        //     并使其失去教学评价参评资格（见方法注释）。
         if (grade.getSelectionId() != null) {
             selectionMapper.update(null, Wrappers.<CourseSelection>lambdaUpdate()
                 .eq(CourseSelection::getId, grade.getSelectionId())
-                .set(CourseSelection::getStatus, Constants.SELECTION_SELECTED)
                 .set(CourseSelection::getScore, null));
         }
 
