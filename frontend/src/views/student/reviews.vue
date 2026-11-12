@@ -5,20 +5,22 @@
         <el-option v-for="s in semesters" :key="s.id" :label="s.semesterName" :value="s.id" />
       </el-select>
       <el-button type="primary" @click="loadAll">刷新</el-button>
+      <!-- 评价说明收进悬浮提示：默认不占版面，鼠标移到图标上再展开 -->
+      <el-tooltip placement="bottom-start" :show-after="200">
+        <template #content>
+          <div style="max-width: 340px; line-height: 1.6;">
+            仅可评价本人已修完的课程；每位学生每门课程仅一份评价，公开前可随时修改。
+            评价对学生之间匿名，请客观真实填写。
+          </div>
+        </template>
+        <el-icon class="reviews-tip" aria-label="评价说明"><InfoFilled /></el-icon>
+      </el-tooltip>
       <div class="search-bar__spacer"></div>
       <el-tag type="warning" effect="plain">待评价 {{ pendingList.length }} 门</el-tag>
       <el-tag type="success" effect="plain">已评价 {{ myReviews.length }} 门</el-tag>
     </div>
 
-    <el-alert
-      type="info"
-      :closable="false"
-      show-icon
-      title="评价说明"
-      description="仅可评价本人已修完的课程；每位学生每门课程仅一份评价，公开前可随时修改。评价对学生之间匿名，请客观真实填写。"
-    />
-
-    <el-tabs v-model="activeTab" class="mt-16">
+    <el-tabs v-model="activeTab">
       <!-- 待评价 -->
       <el-tab-pane :label="`待评价课程（${pendingList.length}）`" name="pending">
         <el-row v-loading="loading" :gutter="16">
@@ -42,9 +44,18 @@
                 {{ course.semesterName }} · 总评 {{ course.totalScore ?? '-' }}
               </div>
               <div class="review-card__footer">
-                <el-button type="primary" size="small" @click="openForm(course)">
-                  <el-icon><EditPen /></el-icon>去评价
-                </el-button>
+                <el-tooltip :disabled="isReviewOpen(course.semesterName)" content="当前不在评价开放时间内" placement="top">
+                  <span>
+                    <el-button
+                      type="primary"
+                      size="small"
+                      :disabled="!isReviewOpen(course.semesterName)"
+                      @click="openForm(course)"
+                    >
+                      <el-icon><EditPen /></el-icon>去评价
+                    </el-button>
+                  </span>
+                </el-tooltip>
               </div>
             </el-card>
           </el-col>
@@ -55,7 +66,7 @@
       <!-- 我的评价 -->
       <el-tab-pane :label="`我的评价（${myReviews.length}）`" name="mine">
         <el-card shadow="never" v-loading="loading">
-          <el-table :data="myReviews" stripe empty-text="暂无评价记录">
+          <el-table :data="myReviews" stripe border scrollbar-always-on empty-text="暂无评价记录">
             <el-table-column prop="courseCode" label="课程编号" width="120" />
             <el-table-column prop="courseName" label="课程名称" min-width="170" show-overflow-tooltip />
             <el-table-column prop="teacherName" label="授课教师" width="110" />
@@ -70,20 +81,17 @@
                 {{ row.content || '（未填写文字评价）' }}
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="100">
-              <template #default="{ row }">
-                <el-tag :type="reviewStatusTag(row.status)" size="small">
-                  {{ reviewStatusText(row.status) }}
-                </el-tag>
-              </template>
-            </el-table-column>
             <el-table-column prop="submitTime" label="提交时间" width="165" />
-            <el-table-column label="操作" width="150" fixed="right">
+            <el-table-column label="操作" width="100" fixed="right">
               <template #default="{ row }">
-                <el-button link type="primary" :disabled="row.status === 3" @click="openForm(row, true)">
-                  修改
-                </el-button>
-                <el-button link type="danger" @click="handleDelete(row)">撤回</el-button>
+                <!-- 提交后不可撤回；仅在评价开放时间内且未被隐藏时允许修改 -->
+                <el-tooltip :disabled="canModify(row)" :content="modifyTip(row)" placement="top">
+                  <span>
+                    <el-button link type="primary" :disabled="!canModify(row)" @click="openForm(row, true)">
+                      修改
+                    </el-button>
+                  </span>
+                </el-tooltip>
               </template>
             </el-table-column>
           </el-table>
@@ -130,8 +138,9 @@
             :rows="4"
             maxlength="500"
             show-word-limit
-            placeholder="可从教学组织、课堂氛围、作业与考核、收获与建议等方面填写（5-500 字）"
+            placeholder="可从教学组织、课堂氛围、作业与考核、收获与建议等方面填写（选填，5-500 字）"
           />
+          <span class="form-tip">选填；填写则需 5-500 字</span>
         </el-form-item>
 
         <el-form-item label="匿名提交">
@@ -150,11 +159,13 @@
 
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { listPendingReviews, listMyReviews, submitReview, deleteMyReview } from '@/api/student'
+import { ElMessage } from 'element-plus'
+import { InfoFilled } from '@element-plus/icons-vue'
+import { listPendingReviews, listMyReviews, submitReview } from '@/api/student'
 import { listSemesterOptions } from '@/api/common'
+import { serverNow } from '@/utils/serverTime'
 import {
-  REVIEW_DIMENSIONS, reviewStatusText, reviewStatusTag, averageScore, scoreTagType
+  REVIEW_DIMENSIONS, averageScore, scoreTagType
 } from '@/utils/dict'
 
 defineOptions({ name: 'StudentReviews' })
@@ -168,6 +179,39 @@ const myReviews = ref([])
 
 const query = reactive({ semesterId: null })
 
+/** 学期名称 → 学期对象（待评价/我的评价仅返回学期名称，用它反查评价窗口） */
+const semesterByName = computed(() => {
+  const map = {}
+  semesters.value.forEach((item) => {
+    map[item.semesterName] = item
+  })
+  return map
+})
+
+/**
+ * 该学期当前是否处于评价开放时间内。
+ *
+ * <p>与后端 {@code Semester#inReviewPeriod} 保持一致：未配置评价起止时间视为不限制。
+ * 后端仍会二次校验，这里只负责提前禁用按钮。</p>
+ */
+function isReviewOpen(semesterName) {
+  const semester = semesterByName.value[semesterName]
+  if (!semester || !semester.reviewStartTime || !semester.reviewEndTime) return true
+  const toTime = (value) => new Date(String(value).replace(' ', 'T')).getTime()
+  const now = serverNow()
+  return now >= toTime(semester.reviewStartTime) && now <= toTime(semester.reviewEndTime)
+}
+
+/** 已提交的评价能否修改：未被管理员隐藏，且处于评价开放时间内 */
+function canModify(row) {
+  return row.status !== 3 && isReviewOpen(row.semesterName)
+}
+
+/** 不能修改时的原因提示 */
+function modifyTip(row) {
+  return row.status === 3 ? '该评价已被管理员隐藏，无法修改' : '当前不在评价开放时间内'
+}
+
 // ---------------------------- 表单 ----------------------------
 const formVisible = ref(false)
 const formRef = ref()
@@ -179,8 +223,18 @@ const rules = {
   scoreAttitude: [{ required: true, message: '请为教学态度打分', trigger: 'change' }],
   scoreGain: [{ required: true, message: '请为学习收获打分', trigger: 'change' }],
   content: [
-    { required: true, message: '请填写文字评价', trigger: 'blur' },
-    { min: 5, max: 500, message: '文字评价需 5-500 字', trigger: 'blur' }
+    {
+      // 文字评价选填：留空或纯空白均合法，填写后（trim）需 5-500 字，与后端规则一致
+      validator: (rule, value, callback) => {
+        const text = (value || '').trim()
+        if (text && (text.length < 5 || text.length > 500)) {
+          callback(new Error('文字评价需 5-500 字'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur'
+    }
   ]
 }
 
@@ -286,7 +340,7 @@ async function submitForm() {
       scoreTeaching: form.scoreTeaching,
       scoreAttitude: form.scoreAttitude,
       scoreGain: form.scoreGain,
-      content: form.content,
+      content: form.content.trim(),
       anonymous: form.anonymous
     })
     ElMessage.success(form.id ? '评价已更新' : '评价提交成功，感谢你的反馈')
@@ -299,22 +353,26 @@ async function submitForm() {
     submitting.value = false
   }
 }
-
-async function handleDelete(row) {
-  await ElMessageBox.confirm(
-    `确定撤回对《${row.courseName}》的评价吗？撤回后需重新填写。`,
-    '撤回确认',
-    { type: 'warning', confirmButtonText: '确定撤回' }
-  )
-  await deleteMyReview(row.id)
-  ElMessage.success('评价已撤回')
-  await loadAll()
-}
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中，避免各列左右错落 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 .search-bar__spacer {
   flex: 1;
+}
+
+.reviews-tip {
+  color: var(--el-text-color-secondary);
+  font-size: 16px;
+  cursor: help;
+
+  &:hover {
+    color: var(--el-color-primary);
+  }
 }
 
 .review-card {
@@ -358,10 +416,6 @@ async function handleDelete(row) {
   margin-left: 10px;
   font-size: 12px;
   color: #909399;
-}
-
-.mt-16 {
-  margin-top: 16px;
 }
 
 .mb-16 {
