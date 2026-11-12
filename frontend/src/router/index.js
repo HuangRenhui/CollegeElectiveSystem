@@ -184,6 +184,13 @@ export const constantRoutes = [
         meta: { title: '操作日志', icon: 'Document', roles: ['ADMIN'] }
       },
       {
+        // 登录失败锁定：数据在 Redis（15 分钟自动过期），仅管理员可见
+        path: 'login-locks',
+        name: 'AdminLoginLocks',
+        component: () => import('@/views/admin/login-locks.vue'),
+        meta: { title: '登录锁定', icon: 'Lock', roles: ['ADMIN'] }
+      },
+      {
         path: 'reviews',
         name: 'AdminReviews',
         component: () => import('@/views/admin/reviews.vue'),

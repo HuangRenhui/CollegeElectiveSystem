@@ -6,7 +6,10 @@
       </el-icon>
 
       <el-breadcrumb separator="/">
-        <el-breadcrumb-item :to="{ path: userStore.homePath }">首页</el-breadcrumb-item>
+        <!-- 面包屑首项即「本角色的首页」：管理员是数据概览 /admin/dashboard，
+             学生与教师是公共首页 /dashboard。文案同步随角色变化，
+             避免出现「点首页却落到数据概览」的割裂感。 -->
+        <el-breadcrumb-item :to="isHomePage ? undefined : { path: homePath }">{{ homeLabel }}</el-breadcrumb-item>
         <el-breadcrumb-item v-for="item in breadcrumbs" :key="item.path">
           {{ item.meta.title }}
         </el-breadcrumb-item>
@@ -137,15 +140,20 @@ const router = useRouter()
 const appStore = useAppStore()
 const userStore = useUserStore()
 
+/** 各角色的首页：管理员的概览统一在 /admin/dashboard，与学生/教师的公共首页区分 */
+const homePath = computed(() => (userStore.isAdmin ? '/admin/dashboard' : '/dashboard'))
+const homeLabel = computed(() => (userStore.isAdmin ? '数据概览' : '首页'))
+const isHomePage = computed(() => route.path === homePath.value)
+
 /**
  * 面包屑：侧边栏已改为一级平铺，分组层级（学生服务 / 教师工作台 / 教务管理）
  * 在菜单里已不存在，因此这里只展示「首页 + 当前页面」，不再展示中间分组。
- * 当前页本身就是「首页」时也不重复展示。
+ * 当前页本身就是本角色的首页时也不重复展示。
  */
 const breadcrumbs = computed(() => {
   const matched = route.matched.filter((item) => item.meta?.title && item.path !== '/')
   const current = matched[matched.length - 1]
-  if (!current || current.meta.title === '首页') {
+  if (!current || current.path === homePath.value) {
     return []
   }
   return [current]

@@ -6,6 +6,14 @@ import {
 } from '@/utils/auth'
 
 /**
+ * 登录后首次进入首页时展示欢迎横幅的标记：会话级，首页读取后立即清除。
+ *
+ * <p>放在 sessionStorage 而不是 localStorage：关闭标签页后不再提示，
+ * 同一次会话内刷新也不会重复弹出（读取即删除）。</p>
+ */
+export const WELCOME_ONCE_KEY = 'welcome_pending'
+
+/**
  * 用户状态：令牌、角色、个人资料。
  */
 export const useUserStore = defineStore('user', {
@@ -54,6 +62,8 @@ export const useUserStore = defineStore('user', {
       this.userInfo = user
       this.roles = [data.role]
       setStoredUser(user, loginForm.remember)
+      // 本次登录后的首次首页访问展示欢迎横幅，之后不再出现
+      sessionStorage.setItem(WELCOME_ONCE_KEY, '1')
       return data
     },
 

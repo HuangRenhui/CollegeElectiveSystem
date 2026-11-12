@@ -81,6 +81,8 @@ onMounted(async () => {
     padding: 0;
     overflow-y: auto;
     background: $page-bg;
+    // 弹窗打开时会隐藏滚动条，预留槽位避免内容左右跳动
+    scrollbar-gutter: stable;
   }
 }
 </style>
