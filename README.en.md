@@ -396,7 +396,9 @@ redis-server
 
 #### 3. Start backend
 
-Update the datasource credentials in `backend/src/main/resources/application-dev.yml`, then:
+Update the datasource credentials in `backend/src/main/resources/application-dev.yml`
+(the default active profiles are `dev,local`; you can override them locally in
+`backend/src/main/resources/application-local.yml` instead of editing shared config), then:
 
 ```bash
 cd backend

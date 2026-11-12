@@ -427,11 +427,14 @@ mysql -uroot -p < scripts/seed-extra-demo.sql
 redis-server
 
 # 若设置了密码，请同步修改 application-dev.yml 中的 spring.data.redis.password
+# 或复制 backend/config/application-local.example.yml 为
+# backend/src/main/resources/application-local.yml，在本机文件中覆盖（不入库）
 ```
 
 #### 3. 启动后端
 
-修改 `backend/src/main/resources/application-dev.yml` 中的数据库账号密码，然后：
+修改 `backend/src/main/resources/application-dev.yml` 中的数据库账号密码
+（默认激活 `dev,local`，也可在本机 `application-local.yml` 中覆盖，避免污染公共配置），然后：
 
 ```bash
 cd backend
