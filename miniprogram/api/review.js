@@ -3,7 +3,7 @@
  *
  * 对应后端 StudentReviewController，共 7 个接口，全部已实现。
  */
-const { get, post, del } = require('../utils/request')
+const { get, post } = require('../utils/request')
 
 /** 待评价课程列表（已修完且尚未评价） */
 function listPendingReviews(params) {
@@ -23,11 +23,6 @@ function listMyReviews(params) {
 /** 我对某门课程的评价 */
 function getMyReview(courseId) {
   return get(`/student/reviews/${courseId}`, {}, { silent: true })
-}
-
-/** 撤回我的评价 */
-function deleteMyReview(id) {
-  return del(`/student/reviews/${id}`)
 }
 
 /** 课程评价汇总（平均分、各维度得分、参评人数） */
@@ -54,7 +49,6 @@ module.exports = {
   submitReview,
   listMyReviews,
   getMyReview,
-  deleteMyReview,
   getCourseReviewSummary,
   listCourseReviews,
   getMyReviewTrend

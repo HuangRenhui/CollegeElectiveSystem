@@ -5,7 +5,6 @@
     <view class="card item" wx:for="{{list}}" wx:key="id">
       <view class="item__head">
         <view class="item__name">{{item.courseName}}</view>
-        <view class="tag tag--{{item.statusTheme}}">{{item.statusText}}</view>
       </view>
 
       <view class="item__meta text-muted">
@@ -27,18 +26,13 @@
         <text class="text-muted">{{item.submitTime || '-'}}</text>
         <view class="item__actions">
           <view
-            class="item__action item__action--primary"
+            class="item__action {{item.canEdit ? 'item__action--primary' : 'item__action--disabled'}}"
             data-course-id="{{item.courseId}}"
             data-course-name="{{item.courseName}}"
-            data-locked="{{item.locked}}"
+            data-can-edit="{{item.canEdit}}"
+            data-locked-tip="{{item.lockedTip}}"
             bindtap="goEdit"
           >修改</view>
-          <view
-            class="item__action item__action--danger"
-            data-id="{{item.id}}"
-            data-course-name="{{item.courseName}}"
-            bindtap="handleDelete"
-          >撤回</view>
         </view>
       </view>
     </view>
