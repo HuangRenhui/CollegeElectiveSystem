@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.college.elective.mapper.SysLogMapper">
+
+    <!-- 业务模块下拉：取日志表里实际出现过的模块，避免前端硬编码与后端 @OperationLog 不一致 -->
+    <select id="selectDistinctModules" resultType="java.lang.String">
+        SELECT DISTINCT module
+        FROM sys_log
+        WHERE module IS NOT NULL
+        AND module &lt;&gt; ''
+        ORDER BY module
+    </select>
+
+</mapper>

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 操作日志服务实现。
@@ -101,6 +102,11 @@ public class SysLogServiceImpl extends ServiceImpl<SysLogMapper, SysLog> impleme
                     CLEAN_MAX_ROUNDS, deadline, total);
         }
         log.info("已清理 {} 之前的操作日志，共 {} 条", deadline, total);
+    }
+
+    @Override
+    public List<String> listModules() {
+        return baseMapper.selectDistinctModules();
     }
 
     /**
