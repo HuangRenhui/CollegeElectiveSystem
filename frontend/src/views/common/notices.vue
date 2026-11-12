@@ -1,18 +1,40 @@
 <template>
   <div class="page-container">
-    <!-- 概览 + 操作 -->
-    <div class="search-bar notice-overview">
-      <div>
-        <div class="notice-overview__title">公共信息</div>
-        <div class="text-muted">
+    <!-- 标题与面包屑重复，去掉；筛选、统计与阅读操作合并为同一行 -->
+    <div class="search-bar notice-toolbar">
+      <!-- 筛选：阅读状态 / 类型 / 标题关键字 -->
+      <div class="notice-toolbar__filters">
+        <el-radio-group v-model="readFilter">
+          <el-radio-button value="all">全部公告</el-radio-button>
+          <el-radio-button value="unread">仅未读</el-radio-button>
+        </el-radio-group>
+
+        <el-select v-model="typeFilter" placeholder="公告类型" clearable style="width: 150px">
+          <el-option
+            v-for="item in typeOptions"
+            :key="item.value"
+            :label="item.label"
+            :value="item.value"
+          />
+        </el-select>
+
+        <el-input
+          v-model="keyword"
+          placeholder="搜索公告标题"
+          clearable
+          :prefix-icon="Search"
+          style="width: 220px"
+        />
+      </div>
+
+      <div class="notice-toolbar__meta">
+        <span class="text-muted">
           共 {{ appStore.notices.length }} 条可见公告，其中未读
           <span :class="{ 'text-danger': appStore.unreadNoticeCount > 0 }">
             {{ appStore.unreadNoticeCount }}
           </span>
           条
-        </div>
-      </div>
-      <div class="notice-overview__actions">
+        </span>
         <el-button :icon="Refresh" circle :loading="loading" @click="loadNotices" />
         <el-button
           type="primary"
@@ -25,37 +47,12 @@
       </div>
     </div>
 
-    <!-- 筛选：阅读状态 / 类型 / 标题关键字 -->
-    <div class="search-bar">
-      <el-radio-group v-model="readFilter">
-        <el-radio-button value="all">全部公告</el-radio-button>
-        <el-radio-button value="unread">仅未读</el-radio-button>
-      </el-radio-group>
-
-      <el-select v-model="typeFilter" placeholder="公告类型" clearable style="width: 150px">
-        <el-option
-          v-for="item in NOTICE_TYPE_OPTIONS"
-          :key="item.value"
-          :label="item.label"
-          :value="item.value"
-        />
-      </el-select>
-
-      <el-input
-        v-model="keyword"
-        placeholder="搜索公告标题"
-        clearable
-        :prefix-icon="Search"
-        style="width: 220px"
-      />
-    </div>
-
     <!-- 公告列表 -->
     <div v-loading="loading" class="page-card notice-card">
       <el-empty v-if="!filteredNotices.length" description="暂无公告" />
       <ul v-else class="notice-list">
         <li
-          v-for="item in filteredNotices"
+          v-for="item in pagedNotices"
           :key="item.id"
           class="notice-item"
           :class="{ 'is-read': appStore.isNoticeRead(item.id) }"
@@ -81,12 +78,23 @@
           </div>
 
           <div class="notice-item__meta text-muted">
-            <span>{{ item.publisher || '系统' }}</span>
             <span>{{ formatTime(item.publishTime) }}</span>
             <span>浏览 {{ item.viewCount || 0 }}</span>
           </div>
         </li>
       </ul>
+
+      <!-- 公告列表分页：数据已全量加载，前端分页即可 -->
+      <div v-if="filteredNotices.length" class="pagination-wrapper">
+        <el-pagination
+          v-model:current-page="pageNum"
+          v-model:page-size="pageSize"
+          :page-sizes="[10, 20, 50]"
+          :total="filteredNotices.length"
+          layout="total, sizes, prev, pager, next, jumper"
+          @size-change="pageNum = 1"
+        />
+      </div>
     </div>
 
     <!-- 公告详情 -->
@@ -96,8 +104,7 @@
           {{ noticeTypeText(detail.noticeType) }}
         </el-tag>
         <span class="text-muted">
-          {{ detail.publisher || '系统' }} · {{ formatTime(detail.publishTime) }} · 浏览
-          {{ detail.viewCount || 0 }}
+          {{ formatTime(detail.publishTime) }} · 浏览 {{ detail.viewCount || 0 }}
         </span>
       </div>
       <div class="notice-detail__content">{{ detail.content }}</div>
@@ -106,14 +113,24 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { useAppStore } from '@/store/modules/app'
+import { useUserStore } from '@/store/modules/user'
 import { getNoticeDetail, listNotices } from '@/api/common'
 import { NOTICE_TYPE_OPTIONS, noticeTypeTag, noticeTypeText } from '@/utils/dict'
 
 const appStore = useAppStore()
+const userStore = useUserStore()
+
+// 教师端不提供「选课」类型筛选：选课类公告面向学生发布，
+// 教师关注的是系统通知与考试安排。学生端保持三类全量。
+const typeOptions = computed(() =>
+  userStore.isTeacher
+    ? NOTICE_TYPE_OPTIONS.filter((item) => item.value !== 'SELECTION')
+    : NOTICE_TYPE_OPTIONS
+)
 
 const loading = ref(false)
 const readFilter = ref('all')
@@ -122,6 +139,10 @@ const keyword = ref('')
 
 const detailVisible = ref(false)
 const detail = ref({})
+
+// 公告列表分页（前端分页，筛选结果变化时回到第一页）
+const pageNum = ref(1)
+const pageSize = ref(10)
 
 /** 前端二次筛选：阅读状态 + 公告类型 + 标题关键字 */
 const filteredNotices = computed(() => {
@@ -139,6 +160,27 @@ const filteredNotices = computed(() => {
     return true
   })
 })
+
+/** 当前页公告：先按条件筛选，再按页码切片 */
+const pagedNotices = computed(() => {
+  const start = (pageNum.value - 1) * pageSize.value
+  return filteredNotices.value.slice(start, start + pageSize.value)
+})
+
+// 筛选条件变化后回到第一页；数据变少时把页码收回到有效范围
+watch([readFilter, typeFilter, keyword], () => {
+  pageNum.value = 1
+})
+
+watch(
+  () => filteredNotices.value.length,
+  (total) => {
+    const maxPage = Math.max(1, Math.ceil(total / pageSize.value))
+    if (pageNum.value > maxPage) {
+      pageNum.value = maxPage
+    }
+  }
+)
 
 onMounted(loadNotices)
 
@@ -185,19 +227,21 @@ function formatTime(value) {
 </script>
 
 <style lang="scss" scoped>
-.notice-overview {
+/* 筛选、统计、操作合并为一行，两端对齐 */
+.notice-toolbar {
   justify-content: space-between;
+  gap: 12px;
 
-  &__title {
-    margin-bottom: 4px;
-    font-size: 16px;
-    font-weight: 600;
-  }
-
-  &__actions {
+  &__filters,
+  &__meta {
     display: flex;
     align-items: center;
-    gap: 8px;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  &__meta {
+    flex-shrink: 0;
   }
 }
 

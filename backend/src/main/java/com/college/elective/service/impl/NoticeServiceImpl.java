@@ -1,6 +1,7 @@
 package com.college.elective.service.impl;
 
 import cn.hutool.core.util.StrUtil;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -8,6 +9,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.college.elective.common.BusinessException;
 import com.college.elective.common.Constants;
 import com.college.elective.common.PageResult;
+import com.college.elective.common.RedisKeys;
 import com.college.elective.common.ResultCode;
 import com.college.elective.entity.Notice;
 import com.college.elective.mapper.NoticeMapper;
@@ -16,20 +18,47 @@ import com.college.elective.security.SecurityUtils;
 import com.college.elective.service.NoticeService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 公告服务实现。
+ *
+ * <p><b>置顶口径</b>：同一角色可见的置顶公告最多 1 条。{@code ALL} 与
+ * {@code STUDENT} / {@code TEACHER} 的可见集合相交，因此「ALL 置顶」与
+ * 「角色专属置顶」互斥；学生置顶与教师置顶可以并存（各自只看到一条）。
+ * 置顶入口（独立接口、保存、重新发布）统一走 {@link #clearConflictingTop}，
+ * 并用 {@link RedisKeys#NOTICE_TOP_LOCK} 串行化，避免并发下留下两条可见置顶。</p>
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> implements NoticeService {
+
+    /** 置顶标记 */
+    private static final int TOP_ON = 1;
+    /** 目标角色：全体可见 */
+    private static final String TARGET_ALL = "ALL";
+    /** 目标角色：学生 / 教师 */
+    private static final String TARGET_STUDENT = "STUDENT";
+    private static final String TARGET_TEACHER = "TEACHER";
+    /** 公告类型：选课。选课安排面向学生，教师端不展示 */
+    private static final String NOTICE_TYPE_SELECTION = "SELECTION";
+    /** 置顶锁 TTL：正常一次置顶在毫秒级完成，5 秒足够覆盖事务提交，异常时也能自愈 */
+    private static final long TOP_LOCK_SECONDS = 5L;
+
+    private final StringRedisTemplate stringRedisTemplate;
+    private final DefaultRedisScript<Long> releaseLockScript;
 
     @Override
     public PageResult<Notice> pageNotices(Long pageNum, Long pageSize, String keyword,
@@ -54,6 +83,9 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
                 // 因 AND 优先级高于 OR，草稿公告（status = 0）会被一并查出，造成越权泄露。
                 .and(w -> w.eq(Notice::getTargetRole, "ALL")
                         .or().eq(StrUtil.isNotBlank(role), Notice::getTargetRole, role))
+                // 选课类公告只面向学生：历史数据里若存在 targetRole=ALL 的选课公告，
+                // 也不能出现在教师端（教师端筛选也不再提供该类型）
+                .ne(TARGET_TEACHER.equals(role), Notice::getNoticeType, NOTICE_TYPE_SELECTION)
                 .orderByDesc(Notice::getTopFlag)
                 .orderByDesc(Notice::getPublishTime)
                 .last("LIMIT " + size));
@@ -67,7 +99,10 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         LoginUser viewer = SecurityUtils.getLoginUser();
         boolean published = Integer.valueOf(1).equals(notice.getStatus());
         String target = StrUtil.blankToDefault(notice.getTargetRole(), "ALL");
-        boolean visible = "ALL".equals(target) || Objects.equals(target, viewer.getRole());
+        boolean visible = ("ALL".equals(target) || Objects.equals(target, viewer.getRole()))
+            // 与列表口径一致：选课类公告教师不可见（含历史 targetRole=ALL 的数据）
+            && !(TARGET_TEACHER.equals(viewer.getRole())
+                 && NOTICE_TYPE_SELECTION.equals(notice.getNoticeType()));
         BusinessException.throwIf(!published || !visible, ResultCode.DATA_NOT_FOUND, "公告不存在");
         baseMapper.increaseViewCount(id);
         notice.setViewCount((notice.getViewCount() == null ? 0 : notice.getViewCount()) + 1);
@@ -84,8 +119,14 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         notice.setPublisherId(loginUser.getUserId());
         notice.setPublisher(loginUser.getRealName());
         notice.setNoticeType(StrUtil.blankToDefault(notice.getNoticeType(), "SYSTEM"));
-        notice.setTargetRole(StrUtil.blankToDefault(notice.getTargetRole(), "ALL"));
+        notice.setTargetRole(resolveTargetRole(notice.getNoticeType(), notice.getTargetRole()));
         notice.setTopFlag(notice.getTopFlag() == null ? 0 : notice.getTopFlag());
+
+        // 表单里也能直接勾选置顶，必须与独立置顶接口走同一套「同范围只留一条」规则，
+        // 否则从编辑弹窗就能绕过约束
+        if (Integer.valueOf(TOP_ON).equals(notice.getTopFlag())) {
+            withTopLock(() -> clearConflictingTop(notice.getTargetRole(), notice.getId()));
+        }
 
         if (notice.getId() == null) {
             notice.setViewCount(0);
@@ -112,6 +153,17 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         update.setStatus(status);
         if (Integer.valueOf(1).equals(status)) {
             update.setPublishTime(LocalDateTime.now());
+            // 先按类型收敛可见范围再清置顶：草稿可能建于「选课仅发学生」规则之前，
+            // 发布时兜底改为仅学生可见，避免教师端收到选课公告
+            String effectiveTarget = resolveTargetRole(notice.getNoticeType(), notice.getTargetRole());
+            if (!effectiveTarget.equals(StrUtil.blankToDefault(notice.getTargetRole(), TARGET_ALL))) {
+                update.setTargetRole(effectiveTarget);
+            }
+            // 草稿期间置顶的公告，重新发布时可能与已生效的同范围置顶冲突：
+            // 发布前先让位，保证学生/教师永远只看到一条置顶
+            if (Integer.valueOf(TOP_ON).equals(notice.getTopFlag())) {
+                withTopLock(() -> clearConflictingTop(effectiveTarget, id));
+            }
         }
         updateById(update);
         log.info("公告状态变更: id={}, status={}", id, status);
@@ -124,5 +176,125 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         BusinessException.throwIf(notice == null, ResultCode.DATA_NOT_FOUND, "公告不存在");
         removeById(id);
         log.info("删除公告: {}", notice.getTitle());
+    }
+
+    /**
+     * 设置/取消置顶。
+     *
+     * <p>置顶时先在同一把分布式锁内清掉「可见范围相交」的其它置顶，再落库；
+     * 取消置顶无需清场，直接更新即可。</p>
+     *
+     * <p>可见范围取的是数据库中的 {@code target_role} 而非前端传值：
+     * 前端若传了与库中不一致的角色，会让清场范围算错，留下两条可见置顶。</p>
+     *
+     * @param id      公告ID
+     * @param topFlag 1 置顶 / 0 取消置顶
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updateTopFlag(Long id, Integer topFlag) {
+        Notice notice = getById(id);
+        BusinessException.throwIf(notice == null, ResultCode.DATA_NOT_FOUND, "公告不存在");
+
+        boolean top = Integer.valueOf(TOP_ON).equals(topFlag);
+        if (top) {
+            withTopLock(() -> clearConflictingTop(notice.getTargetRole(), id));
+        }
+
+        Notice update = new Notice();
+        update.setId(id);
+        update.setTopFlag(top ? 1 : 0);
+        updateById(update);
+        log.info("公告置顶变更: id={}, topFlag={}, targetRole={}",
+            id, top ? 1 : 0, notice.getTargetRole());
+    }
+
+    /**
+     * 取消与新置顶「可见范围相交」的其它置顶。
+     *
+     * <p>{@code ALL} 与任何角色都相交，因此置顶 ALL 时清掉全部置顶；
+     * 置顶 {@code STUDENT} / {@code TEACHER} 时只清 {@code ALL} 与同角色，
+     * 另一角色的专属置顶保留（学生与教师各自仍只看到一条）。
+     * {@code keepId} 为空表示新增公告，此时无需排除自身。</p>
+     */
+    private void clearConflictingTop(String targetRole, Long keepId) {
+        String target = normalizeTarget(targetRole);
+        LambdaUpdateWrapper<Notice> wrapper = Wrappers.<Notice>lambdaUpdate()
+            .set(Notice::getTopFlag, 0)
+            .eq(Notice::getTopFlag, TOP_ON);
+        if (keepId != null) {
+            wrapper.ne(Notice::getId, keepId);
+        }
+        if (!TARGET_ALL.equals(target)) {
+            wrapper.and(w -> w.eq(Notice::getTargetRole, TARGET_ALL)
+                .or().eq(Notice::getTargetRole, target));
+        }
+        update(wrapper);
+    }
+
+    /**
+     * 收敛公告的可见范围。
+     *
+     * <p>「选课」类公告统一为仅学生可见：类型与目标角色本是两个独立字段，
+     * 但选课安排对教师没有业务含义，教师端也不再提供该类型筛选。
+     * 保存、发布都走这里，避免只改前端表单而被接口绕过。</p>
+     */
+    private String resolveTargetRole(String noticeType, String targetRole) {
+        if (NOTICE_TYPE_SELECTION.equals(noticeType)) {
+            return TARGET_STUDENT;
+        }
+        return StrUtil.blankToDefault(targetRole, TARGET_ALL);
+    }
+
+    /**
+     * 未识别的目标角色按 {@code ALL} 处理：宁可多清掉几条置顶，
+     * 也不能留下「同一角色看到两条置顶」的漏洞。
+     */
+    private String normalizeTarget(String targetRole) {
+        return TARGET_STUDENT.equals(targetRole) || TARGET_TEACHER.equals(targetRole)
+            ? targetRole : TARGET_ALL;
+    }
+
+    /**
+     * 在公告置顶锁内执行动作。
+     *
+     * <p>锁在事务完成后才释放（{@link TransactionSynchronization#afterCompletion}）：
+     * 若在方法内直接释放，会出现「锁已释放、事务尚未提交」的窗口——另一个管理员
+     * 读不到未提交数据，于是两边各自置顶成功，最终留下两条可见置顶。</p>
+     */
+    private void withTopLock(Runnable action) {
+        String lockKey = RedisKeys.NOTICE_TOP_LOCK;
+        String token = UUID.randomUUID().toString();
+        Boolean locked = stringRedisTemplate.opsForValue()
+            .setIfAbsent(lockKey, token, Duration.ofSeconds(TOP_LOCK_SECONDS));
+        BusinessException.throwIf(!Boolean.TRUE.equals(locked), ResultCode.SYSTEM_BUSY,
+            "其它管理员正在调整公告置顶，请稍后重试");
+
+        try {
+            action.run();
+        } catch (RuntimeException ex) {
+            releaseTopLock(lockKey, token);
+            throw ex;
+        }
+
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    releaseTopLock(lockKey, token);
+                }
+            });
+        } else {
+            releaseTopLock(lockKey, token);
+        }
+    }
+
+    /** 按令牌释放，避免锁过期后被其它实例重新获取时误删别人的锁 */
+    private void releaseTopLock(String lockKey, String token) {
+        try {
+            stringRedisTemplate.execute(releaseLockScript, List.of(lockKey), token);
+        } catch (Exception ex) {
+            log.warn("[公告] 释放置顶锁失败，等待 TTL 自动过期 lockKey={}", lockKey, ex);
+        }
     }
 }

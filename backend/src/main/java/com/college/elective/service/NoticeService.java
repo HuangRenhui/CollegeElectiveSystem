@@ -41,4 +41,14 @@ public interface NoticeService extends IService<Notice> {
      * 删除公告。
      */
     void deleteNotice(Long id);
+
+    /**
+     * 设置/取消置顶。
+     *
+     * <p>同一角色可见的置顶公告最多 1 条：置顶时会自动取消可见范围相交的其它置顶。</p>
+     *
+     * @param id      公告ID
+     * @param topFlag 1 置顶 / 0 取消置顶
+     */
+    void updateTopFlag(Long id, Integer topFlag);
 }

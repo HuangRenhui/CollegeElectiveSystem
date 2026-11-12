@@ -14,11 +14,29 @@
 
     <el-card shadow="never">
       <div class="table-toolbar">
-        <el-button type="primary" :icon="Plus" @click="openForm()">发布公告</el-button>
-        <span class="text-muted">共 {{ total }} 条公告</span>
+        <div class="toolbar-left">
+          <el-button type="primary" :icon="Plus" @click="openForm()">发布公告</el-button>
+          <el-divider direction="vertical" />
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(1)">批量发布</el-button>
+          <el-button :disabled="!selection.length" @click="handleBatchStatus(2)">批量下架</el-button>
+          <el-button type="danger" plain :disabled="!selection.length" @click="handleBatchDelete">
+            批量删除
+          </el-button>
+          <span v-if="selection.length" class="text-muted">已选 {{ selection.length }} 项</span>
+        </div>
       </div>
 
-      <el-table v-loading="loading" :data="list" stripe>
+      <el-table
+        v-loading="loading"
+        :data="list"
+        stripe
+        border
+        scrollbar-always-on
+        height="calc(100vh - 310px)"
+        :cell-style="{ textAlign: 'center' }"
+        @selection-change="handleSelectionChange"
+      >
+        <el-table-column type="selection" width="45" fixed="left" />
         <el-table-column label="置顶" width="70" align="center">
           <template #default="{ row }">
             <el-tag v-if="row.topFlag === 1" type="danger" size="small" effect="dark">顶</el-tag>
@@ -34,17 +52,20 @@
         <el-table-column label="目标角色" width="110">
           <template #default="{ row }">{{ targetRoleText(row.targetRole) }}</template>
         </el-table-column>
-        <el-table-column prop="publisher" label="发布人" width="100" />
-        <el-table-column prop="publishTime" label="发布时间" width="165" />
         <el-table-column prop="viewCount" label="浏览量" width="90" />
         <el-table-column label="状态" width="95">
           <template #default="{ row }">
             <el-tag :type="noticeStatusTag(row.status)" size="small">{{ noticeStatusText(row.status) }}</el-tag>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="190" fixed="right">
+        <el-table-column prop="publisher" label="发布人" width="100" />
+        <el-table-column prop="publishTime" label="发布时间" width="165" />
+        <el-table-column label="操作" width="250" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openForm(row)">编辑</el-button>
+            <el-button link type="danger" @click="toggleTop(row)">
+              {{ row.topFlag === 1 ? '取消置顶' : '置顶' }}
+            </el-button>
             <el-button
               v-if="row.status !== 1"
               link
@@ -87,7 +108,12 @@
           </el-col>
           <el-col :span="8">
             <el-form-item label="目标角色" prop="targetRole">
-              <el-select v-model="form.targetRole" style="width: 100%">
+              <!-- 选课类公告只面向学生，角色由类型联动锁定 -->
+              <el-select
+                v-model="form.targetRole"
+                style="width: 100%"
+                :disabled="form.noticeType === 'SELECTION'"
+              >
                 <el-option v-for="item in TARGET_ROLE_OPTIONS" :key="item.value" v-bind="item" />
               </el-select>
             </el-form-item>
@@ -95,6 +121,7 @@
           <el-col :span="8">
             <el-form-item label="置顶" prop="topFlag">
               <el-switch v-model="form.topFlag" :active-value="1" :inactive-value="0" />
+              <span class="text-muted" style="margin-left: 8px; font-size: 12px">同范围只留一条</span>
             </el-form-item>
           </el-col>
         </el-row>
@@ -117,10 +144,14 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
-import { pageNotices, saveNotice, updateNoticeStatus, deleteNotice } from '@/api/admin'
+import {
+  pageNotices, saveNotice, updateNoticeStatus, deleteNotice, updateNoticeTop,
+  batchNoticeStatus, batchDeleteNotices
+} from '@/api/admin'
+import { confirmBatch, notifyBatchResult } from '@/utils/batch'
 import {
   NOTICE_TYPE_OPTIONS, NOTICE_STATUS_OPTIONS, TARGET_ROLE_OPTIONS,
   noticeTypeText, noticeTypeTag, noticeStatusText, noticeStatusTag
@@ -131,6 +162,8 @@ defineOptions({ name: 'AdminNotices' })
 const loading = ref(false)
 const submitting = ref(false)
 const formVisible = ref(false)
+
+const selection = ref([])
 
 const list = ref([])
 const total = ref(0)
@@ -151,6 +184,16 @@ const rules = {
   title: [{ required: true, message: '请输入公告标题', trigger: 'blur' }],
   content: [{ required: true, message: '请输入公告内容', trigger: 'blur' }]
 }
+
+// 选课类公告只面向学生：切换类型时联动目标角色（角色选择框同时置灰）
+watch(
+  () => form.noticeType,
+  (type) => {
+    if (type === 'SELECTION') {
+      form.targetRole = 'STUDENT'
+    }
+  }
+)
 
 onMounted(loadData)
 
@@ -205,6 +248,10 @@ function openForm(row) {
       status: 1
     })
   }
+  // 编辑历史数据时同样收敛：选课公告一律仅学生可见
+  if (form.noticeType === 'SELECTION') {
+    form.targetRole = 'STUDENT'
+  }
 }
 
 async function submitForm() {
@@ -226,6 +273,18 @@ async function changeStatus(row, status) {
   loadData()
 }
 
+/**
+ * 置顶/取消置顶。
+ * 约束由后端保证：同一角色可见的置顶只保留一条（ALL 与角色专属置顶互斥），
+ * 因此这里不需要前端再判断冲突，保存后刷新列表即可看到旧置顶被取消。
+ */
+async function toggleTop(row) {
+  const next = row.topFlag === 1 ? 0 : 1
+  await updateNoticeTop(row.id, next)
+  ElMessage.success(next === 1 ? '已置顶，同范围的其他置顶已自动取消' : '已取消置顶')
+  loadData()
+}
+
 function handleDelete(row) {
   ElMessageBox.confirm(`确定删除公告「${row.title}」吗？`, '删除确认', { type: 'warning' })
     .then(async () => {
@@ -235,4 +294,42 @@ function handleDelete(row) {
     })
     .catch(() => {})
 }
+
+// ---------------- 批量操作 ----------------
+
+function handleSelectionChange(rows) {
+  selection.value = rows || []
+}
+
+async function handleBatchStatus(status) {
+  const ids = selection.value.map((row) => row.id)
+  const action = status === 1 ? '发布' : '下架'
+  try {
+    await confirmBatch(`确定对选中的 ${ids.length} 条公告批量${action}吗？`)
+  } catch {
+    return
+  }
+  const { data, message } = await batchNoticeStatus(ids, status)
+  notifyBatchResult(data, message)
+  loadData()
+}
+
+async function handleBatchDelete() {
+  const ids = selection.value.map((row) => row.id)
+  try {
+    await confirmBatch(`确定删除选中的 ${ids.length} 条公告吗？删除后不可恢复。`, '批量删除确认')
+  } catch {
+    return
+  }
+  const { data, message } = await batchDeleteNotices(ids)
+  notifyBatchResult(data, message)
+  loadData()
+}
 </script>
+
+<style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+</style>
