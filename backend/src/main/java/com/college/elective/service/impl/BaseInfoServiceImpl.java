@@ -5,13 +5,13 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.college.elective.common.BusinessException;
 import com.college.elective.common.ResultCode;
 import com.college.elective.entity.Classroom;
-import com.college.elective.entity.Course;
+import com.college.elective.entity.CourseSchedule;
 import com.college.elective.entity.Department;
 import com.college.elective.entity.Major;
 import com.college.elective.entity.Student;
 import com.college.elective.entity.Teacher;
 import com.college.elective.mapper.ClassroomMapper;
-import com.college.elective.mapper.CourseMapper;
+import com.college.elective.mapper.CourseScheduleMapper;
 import com.college.elective.mapper.DepartmentMapper;
 import com.college.elective.mapper.MajorMapper;
 import com.college.elective.mapper.StudentMapper;
@@ -37,7 +37,7 @@ public class BaseInfoServiceImpl implements BaseInfoService {
     private final ClassroomMapper classroomMapper;
     private final StudentMapper studentMapper;
     private final TeacherMapper teacherMapper;
-    private final CourseMapper courseMapper;
+    private final CourseScheduleMapper courseScheduleMapper;
 
     // ==================================================================
     //  院系
@@ -92,7 +92,23 @@ public class BaseInfoServiceImpl implements BaseInfoService {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该院系下存在专业、学生或教师，无法删除");
         }
+        // 逻辑删除行仍占用 uk_dept_code，不释放则同编码院系永远无法重建
+        Department rename = new Department();
+        rename.setId(id);
+        rename.setDeptCode(tombstoneCode(id, department.getDeptCode()));
+        departmentMapper.updateById(rename);
         departmentMapper.deleteById(id);
+    }
+
+    /**
+     * 生成逻辑删除时的墓碑编码，释放唯一键。
+     *
+     * <p>格式 {@code #D{id}#{原编码}}，主键在前保证唯一；三张基础表的编码列均为
+     * VARCHAR(30)，超出时截断。</p>
+     */
+    private String tombstoneCode(Long id, String code) {
+        String value = "#D" + id + "#" + (code == null ? "" : code);
+        return value.length() > 30 ? value.substring(0, 30) : value;
     }
 
     // ==================================================================
@@ -140,6 +156,11 @@ public class BaseInfoServiceImpl implements BaseInfoService {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该专业下存在 " + studentCount + " 名学生，无法删除");
         }
+        // 同上：释放 uk_major_code，避免删除后无法重建同编码专业
+        Major rename = new Major();
+        rename.setId(id);
+        rename.setMajorCode(tombstoneCode(id, major.getMajorCode()));
+        majorMapper.updateById(rename);
         majorMapper.deleteById(id);
     }
 
@@ -171,6 +192,10 @@ public class BaseInfoServiceImpl implements BaseInfoService {
         if (classroom.getCapacity() == null) {
             classroom.setCapacity(60);
         }
+        // Excel 导入与页面保存共用本方法，必须在服务层兜底：
+        // 容量 0 或负数会让「教室容量 >= 课程容量」的排课校验失去意义
+        BusinessException.throwIf(classroom.getCapacity() <= 0,
+                ResultCode.PARAM_ERROR, "教室容量必须为正整数");
         if (StrUtil.isBlank(classroom.getRoomType())) {
             classroom.setRoomType("NORMAL");
         }
@@ -190,11 +215,18 @@ public class BaseInfoServiceImpl implements BaseInfoService {
         Classroom classroom = classroomMapper.selectById(id);
         BusinessException.throwIf(classroom == null, ResultCode.DATA_NOT_FOUND);
 
-        Long courseCount = courseMapper.selectCount(Wrappers.<Course>lambdaQuery()
-                .eq(Course::getDeptId, id));
-        if (courseCount != null && courseCount > 0) {
-            log.warn("教室 {} 已被课程占用 {} 条记录", classroom.getRoomNo(), courseCount);
-        }
+        // 教室的引用方是排课明细（course_schedule.classroom_id），课程表没有教室列。
+        // 此处曾误用 Course::getDeptId 统计，等于拿「院系ID = 教室ID」去数课程，
+        // 既数不到真实占用，又会拦下毫不相干的删除。
+        Long scheduleCount = courseScheduleMapper.selectCount(Wrappers.<CourseSchedule>lambdaQuery()
+                .eq(CourseSchedule::getClassroomId, id));
+        BusinessException.throwIf(scheduleCount != null && scheduleCount > 0,
+                ResultCode.OPERATION_FORBIDDEN, "该教室已被课程排课引用，无法删除");
+        // 同上：释放 uk_room_no
+        Classroom rename = new Classroom();
+        rename.setId(id);
+        rename.setRoomNo(tombstoneCode(id, classroom.getRoomNo()));
+        classroomMapper.updateById(rename);
         classroomMapper.deleteById(id);
     }
 }
