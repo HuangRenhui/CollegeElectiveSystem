@@ -48,6 +48,9 @@ public class Student extends BaseEntity {
     @Schema(description = "已获总学分")
     private BigDecimal totalCredit;
 
+    @Schema(description = "选课学分上限，为空表示使用系统默认上限")
+    private BigDecimal creditLimit;
+
     // ---------------- 非数据库字段，用于列表展示 ----------------
 
     @Schema(description = "姓名")

@@ -1,10 +1,14 @@
 package com.college.elective.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.constraints.DecimalMax;
+import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import lombok.Data;
+
+import java.math.BigDecimal;
 
 /**
  * 学生新增/修改请求参数。
@@ -53,4 +57,15 @@ public class StudentDTO {
 
     @Schema(description = "入学年份")
     private Integer enrollYear;
+
+    /**
+     * 个人选课学分上限。
+     *
+     * <p>留空表示沿用系统默认上限（elective.selection.max-credit），
+     * 便于给个别学生放宽或收紧本学期可选学分。</p>
+     */
+    @Schema(description = "选课学分上限，留空表示使用系统默认上限")
+    @DecimalMin(value = "0", message = "学分上限不能为负数")
+    @DecimalMax(value = "100", message = "学分上限不能超过 100")
+    private BigDecimal creditLimit;
 }

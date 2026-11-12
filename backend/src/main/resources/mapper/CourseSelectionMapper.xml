@@ -11,7 +11,11 @@
         sel.select_time,
         sel.drop_time,
         sel.status,
-        sel.score,
+        <!-- 成绩只对「已修完」(status=2) 的记录回显：
+             录入成绩阶段会把总评回写到 course_selection.score，但那时还未发布，
+             若直接输出会出现「状态已选课、却显示分数」的矛盾。
+             发布成绩时状态会同步为 2，因此已发布成绩不会被隐藏 -->
+        CASE WHEN sel.status = 2 THEN sel.score ELSE NULL END AS score,
         sel.select_type,
         sel.create_time,
         sel.update_time,
@@ -19,7 +23,11 @@
         c.course_name AS courseName,
         c.credit AS credit,
         c.course_type AS courseType,
-        tu.real_name AS teacherName
+        tu.real_name AS teacherName,
+        EXISTS(SELECT 1 FROM course_review r
+               WHERE r.student_id = sel.student_id
+                 AND r.course_id = sel.course_id
+                 AND r.semester_id = sel.semester_id) AS reviewed
         FROM course_selection sel
         INNER JOIN course c ON c.id = sel.course_id AND c.deleted = 0
         LEFT JOIN teacher t ON t.id = c.teacher_id AND t.deleted = 0
@@ -32,7 +40,50 @@
         <if test="status != null">
             AND sel.status = #{status}
         </if>
-        ORDER BY sel.select_time DESC
+        <!-- 筛选全部下推 SQL：前端过滤会让分页 total 失真 -->
+        <if test="selectType != null">
+            AND sel.select_type = #{selectType}
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (c.course_name LIKE CONCAT('%', #{keyword}, '%')
+            OR c.course_code LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="courseType != null and courseType != ''">
+            AND c.course_type = #{courseType}
+        </if>
+        <if test="teacherName != null and teacherName != ''">
+            AND tu.real_name LIKE CONCAT('%', #{teacherName}, '%')
+        </if>
+        <!-- 操作筛选：口径与 CourseSelectionServiceImpl#resolveDropBlockReason 保持一致（改闸门需同步此处） -->
+        <if test="action == 'DROP'">
+            AND sel.status = 1
+            AND sel.score IS NULL
+            AND c.selectable = 1
+            AND c.status &lt;&gt; 2
+        </if>
+        <if test="action == 'PENDING_REVIEW'">
+            AND sel.status = 2
+            AND NOT EXISTS(SELECT 1 FROM course_review r
+                           WHERE r.student_id = sel.student_id
+                             AND r.course_id = sel.course_id
+                             AND r.semester_id = sel.semester_id)
+        </if>
+        <if test="action == 'REVIEWED'">
+            AND sel.status = 2
+            AND EXISTS(SELECT 1 FROM course_review r
+                       WHERE r.student_id = sel.student_id
+                         AND r.course_id = sel.course_id
+                         AND r.semester_id = sel.semester_id)
+        </if>
+        <!-- 排序口径（与前端「我的选课」列展示一致）：
+             1. 可以退课的排最前——按 dropCourse 闸门：在选(status=1)、课程允许退选(selectable=1)、未结课；
+                已退选/已修完/不可退的课程统一排在后面
+             2. 同组内按课程类型：必修 → 公选 → 选修（页面默认更关注必修）
+             3. 最后按选课时间倒序，保证顺序稳定、分页不抖动 -->
+        ORDER BY
+        CASE WHEN sel.status = 1 AND c.selectable = 1 AND c.status &lt;&gt; 2 THEN 0 ELSE 1 END,
+        CASE c.course_type WHEN 'REQUIRED' THEN 0 WHEN 'PUBLIC' THEN 1 WHEN 'ELECTIVE' THEN 2 ELSE 3 END,
+        sel.select_time DESC
     </select>
 
     <select id="selectCourseStudents" resultType="com.college.elective.entity.CourseSelection">
@@ -42,7 +93,8 @@
         sel.semester_id,
         sel.select_time,
         sel.status,
-        sel.score,
+        <!-- 仅已发布（status=2）才对外展示总评，草稿成绩不进入学生名单 -->
+        CASE WHEN sel.status = 2 THEN sel.score ELSE NULL END AS score,
         c.course_code AS courseCode,
         c.course_name AS courseName,
         c.credit AS credit,
@@ -55,19 +107,59 @@
         INNER JOIN sys_user su ON su.id = st.user_id AND su.deleted = 0
         WHERE sel.deleted = 0
         AND sel.course_id = #{courseId}
+        <!-- 名单即当前在册学生：退选记录不再出现在教师端。
+             学生出现在名单里就代表已选课，发布成绩即代表已修完，无需再展示选课状态 -->
+        AND sel.status &lt;&gt; 0
         <if test="keyword != null and keyword != ''">
             AND (su.real_name LIKE CONCAT('%', #{keyword}, '%') OR st.stu_no LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <!-- 成绩筛选与展示同一口径：以选课状态判断是否已有已发布成绩 -->
+        <if test="scoreEntered != null">
+            <choose>
+                <when test="scoreEntered">AND sel.status = 2</when>
+                <otherwise>AND sel.status &lt;&gt; 2</otherwise>
+            </choose>
         </if>
         ORDER BY st.stu_no ASC
     </select>
 
+    <!-- 导出专用：不分页取全部选课学生（学号/姓名/班级依赖联表，不能走单表查询） -->
+    <select id="selectCourseStudentList" resultType="com.college.elective.entity.CourseSelection">
+        SELECT sel.id,
+        sel.student_id,
+        sel.course_id,
+        sel.semester_id,
+        sel.select_time,
+        sel.status,
+        <!-- 导出名单同样只展示已发布成绩，避免草稿分数被导出外发 -->
+        CASE WHEN sel.status = 2 THEN sel.score ELSE NULL END AS score,
+        c.course_code AS courseCode,
+        c.course_name AS courseName,
+        c.credit AS credit,
+        su.real_name AS studentName,
+        st.stu_no AS stuNo,
+        st.class_name AS className
+        FROM course_selection sel
+        INNER JOIN course c ON c.id = sel.course_id AND c.deleted = 0
+        INNER JOIN student st ON st.id = sel.student_id AND st.deleted = 0
+        INNER JOIN sys_user su ON su.id = st.user_id AND su.deleted = 0
+        WHERE sel.deleted = 0
+        AND sel.course_id = #{courseId}
+        <!-- 与分页名单同一口径：只导出当前在册学生（不含已退选） -->
+        AND sel.status &lt;&gt; 0
+        ORDER BY st.stu_no ASC
+    </select>
+
+    <!-- 已选课程ID集合：status 1-在选 2-已出成绩，两者都算「已选」。
+         必须与 CourseMapper 中列表筛选用 EXISTS 的口径一致，
+         否则「已选」筛选会把已出成绩的课程筛出来、却又标记为未选 -->
     <select id="selectSelectedCourseIds" resultType="java.lang.Long">
         SELECT sel.course_id
         FROM course_selection sel
         WHERE sel.deleted = 0
         AND sel.student_id = #{studentId}
         AND sel.semester_id = #{semesterId}
-        AND sel.status = 1
+        AND sel.status IN (1, 2)
     </select>
 
     <select id="sumSelectedCredit" resultType="java.math.BigDecimal">
@@ -86,17 +178,56 @@
         SELECT COUNT(*)
         FROM course_selection
         WHERE deleted = 0
-          AND status = 1
+          <!-- 与名单口径一致：已选课(1)与已修完(2)都属于本学期有效选课 -->
+          AND status IN (1, 2)
           AND semester_id = #{semesterId}
     </select>
 
+    <!-- 已选课程的退选闸门数据：一次查出该生本学期在选/已修完的记录，
+         由服务层复用 resolveDropBlockReason 判定，保证与 dropCourse 拦截条件一致 -->
+    <select id="selectStudentSelectionsByCourseIds" resultType="com.college.elective.entity.CourseSelection">
+        SELECT sel.id,
+        sel.student_id,
+        sel.course_id,
+        sel.semester_id,
+        sel.status,
+        sel.score
+        FROM course_selection sel
+        WHERE sel.deleted = 0
+        AND sel.student_id = #{studentId}
+        <if test="semesterId != null">
+            AND sel.semester_id = #{semesterId}
+        </if>
+        AND sel.status IN (1, 2)
+        AND sel.course_id IN
+        <foreach collection="courseIds" item="courseId" open="(" separator="," close=")">
+            #{courseId}
+        </foreach>
+    </select>
+
+    <!--
+      用已发布成绩回填选课记录总评（仅补空值）。
+      历史数据里有「成绩已发布、selection.score 为空」的记录，这些课不计入已修学分，
+      由 /admin/students/credits/refresh 一次性校正；日常链路由发布成绩时回写保证。
+    -->
+    <update id="backfillSelectionScoreFromGrades">
+        UPDATE course_selection cs
+        INNER JOIN course_grade g ON g.selection_id = cs.id AND g.deleted = 0
+        SET cs.score = g.total_score
+        WHERE cs.deleted = 0
+        AND cs.score IS NULL
+        AND g.total_score IS NOT NULL
+        AND g.status IN (1, 2)
+    </update>
+
     <!-- 批量查询所选课程的有效选课学生，一次 IO 供缓存预热使用 -->
+    <!-- 重建缓存用：在册学生包含已选课(1)与已修完(2)，与名单、已选人数保持同一口径 -->
     <select id="selectValidSelectionsByCourseIds" resultType="com.college.elective.entity.CourseSelection">
         SELECT sel.course_id AS courseId,
         sel.student_id       AS studentId
         FROM course_selection sel
         WHERE sel.deleted = 0
-        AND sel.status = 1
+        AND sel.status IN (1, 2)
         AND sel.course_id IN
         <foreach collection="courseIds" item="courseId" open="(" separator="," close=")">
             #{courseId}

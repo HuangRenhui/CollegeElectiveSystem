@@ -5,7 +5,7 @@
 
     <sql id="studentSelect">
         SELECT st.id, st.user_id, st.stu_no, st.dept_id, st.major_id, st.class_name,
-        st.grade_year, st.enroll_year, st.total_credit, st.create_time, st.update_time,
+        st.grade_year, st.enroll_year, st.total_credit, st.credit_limit, st.create_time, st.update_time,
         su.real_name AS realName,
         su.gender AS gender,
         su.phone AS phone,
@@ -39,9 +39,65 @@
         ORDER BY st.stu_no ASC
     </select>
 
+    <!--
+      导出专用：必须联表取 sys_user 的姓名/性别/手机/邮箱。
+      直接 selectBatchIds 只会映射 student 表字段，导出文件里这几列必然是空的。
+    -->
+    <select id="selectForExport" resultType="com.college.elective.entity.Student">
+        <include refid="studentSelect"/>
+        WHERE st.deleted = 0
+        <if test="ids != null and ids.size() > 0">
+            AND st.id IN
+            <foreach collection="ids" item="item" open="(" separator="," close=")">
+                #{item}
+            </foreach>
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (st.stu_no LIKE CONCAT('%', #{keyword}, '%')
+            OR su.real_name LIKE CONCAT('%', #{keyword}, '%')
+            OR st.class_name LIKE CONCAT('%', #{keyword}, '%'))
+        </if>
+        <if test="deptId != null">
+            AND st.dept_id = #{deptId}
+        </if>
+        <if test="majorId != null">
+            AND st.major_id = #{majorId}
+        </if>
+        <if test="gradeYear != null">
+            AND st.grade_year = #{gradeYear}
+        </if>
+        ORDER BY st.stu_no ASC
+        LIMIT #{limit}
+    </select>
+
     <select id="selectStudentDetail" resultType="com.college.elective.entity.Student">
         <include refid="studentSelect"/>
         WHERE st.deleted = 0 AND st.id = #{id}
     </select>
+
+    <!--
+      重算已获总学分：已修完(status=2)且及格(score>=60)的课程学分之和。
+      成绩发布 / 撤回后由服务层调用，是本列的唯一写入口。
+      studentIds 为空（null）时重算全量，用于历史数据一次性校正。
+    -->
+    <update id="refreshTotalCredit">
+        UPDATE student s
+        SET s.total_credit = IFNULL((
+        SELECT SUM(c.credit)
+        FROM course_selection cs
+        INNER JOIN course c ON c.id = cs.course_id AND c.deleted = 0
+        WHERE cs.student_id = s.id
+        AND cs.deleted = 0
+        AND cs.status = 2
+        AND cs.score >= 60
+        ), 0)
+        WHERE s.deleted = 0
+        <if test="studentIds != null">
+            AND s.id IN
+            <foreach collection="studentIds" item="studentId" open="(" separator="," close=")">
+                #{studentId}
+            </foreach>
+        </if>
+    </update>
 
 </mapper>

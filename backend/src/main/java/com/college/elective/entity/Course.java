@@ -108,4 +108,12 @@ public class Course extends BaseEntity {
     @Schema(description = "历史平均成绩（所有已发布成绩的均值，无数据时为 null）")
     @TableField(exist = false)
     private BigDecimal avgScore;
+
+    @Schema(description = "已选课程是否允许退选，由后端闸门统一判定；未选课程为 null")
+    @TableField(exist = false)
+    private Boolean dropAllowed;
+
+    @Schema(description = "不可退选的原因，dropAllowed=true 时为空")
+    @TableField(exist = false)
+    private String dropBlockReason;
 }

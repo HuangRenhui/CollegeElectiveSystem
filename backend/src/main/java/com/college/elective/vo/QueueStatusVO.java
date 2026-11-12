@@ -41,6 +41,9 @@ public class QueueStatusVO {
     @Schema(description = "令牌剩余有效期（秒）")
     private Long tokenTtlSeconds;
 
+    @Schema(description = "是否启用排队；为 false 时前端可直接提交选课，无需展示排队面板")
+    private Boolean queueEnabled;
+
     @Schema(description = "提示文案，可直接展示给用户")
     private String message;
 }

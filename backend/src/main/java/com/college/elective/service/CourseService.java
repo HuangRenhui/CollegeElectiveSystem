@@ -28,6 +28,17 @@ public interface CourseService extends IService<Course> {
     Course getCourseDetail(Long id);
 
     /**
+     * 查询课程详情（教师视角）：在详情基础上追加「是否本人授课」的归属校验。
+     *
+     * <p>教师端此前复用学生端接口取课程详情，会被角色校验拦成 403，
+     * 页面上的课程编号/学分/人数全部为空。</p>
+     *
+     * @param courseId 课程ID
+     * @return 课程详情
+     */
+    Course getTeacherCourseDetail(Long courseId);
+
+    /**
      * 新增课程（含排课、冲突校验）。
      */
     Long createCourse(CourseDTO dto);

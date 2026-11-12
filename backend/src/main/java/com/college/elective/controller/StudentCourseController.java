@@ -9,8 +9,10 @@ import com.college.elective.entity.CourseSelection;
 import com.college.elective.security.SecurityUtils;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.CourseService;
+import com.college.elective.service.SemesterService;
 import com.college.elective.vo.ConflictVO;
 import com.college.elective.vo.QueueStatusVO;
+import com.college.elective.vo.SelectionQuotaVO;
 import com.college.elective.vo.SelectionResultVO;
 import com.college.elective.vo.TimetableVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -34,12 +36,26 @@ public class StudentCourseController {
 
     private final CourseSelectionService selectionService;
     private final CourseService courseService;
+    private final SemesterService semesterService;
 
     @Operation(summary = "分页查询可选课程", description = "含 Redis 实时余量与学生选课状态")
     @GetMapping("/courses")
     public Result<PageResult<Course>> listCourses(CourseQueryDTO query) {
         Long studentId = SecurityUtils.requireStudentId();
+        // 学生选课只看当前学期：列表若不限定学期，「已选」标记（按查询学期统计）
+        // 与 SQL 的已选过滤（按课程所属学期判断）会各算各的，
+        // 出现「已选筛选中混入学生并未选过的其它学期课程」
+        if (query.getSemesterId() == null) {
+            query.setSemesterId(semesterService.getCurrentSemesterId());
+        }
         return Result.success(selectionService.pageAvailableCourses(query, studentId));
+    }
+
+    @Operation(summary = "我的选课学分额度",
+        description = "返回本学期已选学分与生效上限（个人设置优先，未设置取系统默认）")
+    @GetMapping("/selection/quota")
+    public Result<SelectionQuotaVO> myQuota() {
+        return Result.success(selectionService.getMyQuota());
     }
 
     @Operation(summary = "查询课程详情")
@@ -88,14 +104,20 @@ public class StudentCourseController {
         return Result.success("已退出排队", null);
     }
 
-    @Operation(summary = "我的选课记录")
+    @Operation(summary = "我的选课记录",
+            description = "默认排序：可退课的在前，其后按必修/公选/选修，最后按选课时间倒序；"
+                + "action 可选：DROP-可退课 PENDING_REVIEW-待评价 REVIEWED-已评价")
     @GetMapping("/selections")
     public Result<PageResult<CourseSelection>> mySelections(
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "10") Long pageSize,
             @RequestParam(required = false) Long semesterId,
-            @RequestParam(required = false) Integer status) {
-        return Result.success(selectionService.pageMySelections(pageNum, pageSize, semesterId, status));
+            @RequestParam(required = false) Integer status,
+            @RequestParam(required = false) String courseType,
+            @RequestParam(required = false) String teacherName,
+            @RequestParam(required = false) String action) {
+        return Result.success(selectionService.pageMySelections(
+            pageNum, pageSize, semesterId, status, courseType, teacherName, action));
     }
 
     @Operation(summary = "我的课表")

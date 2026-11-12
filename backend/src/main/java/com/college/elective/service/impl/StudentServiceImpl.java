@@ -25,6 +25,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Objects;
 
 /**
  * 学生管理服务实现。
@@ -51,6 +54,27 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
     }
 
     @Override
+    public void refreshTotalCredit(Collection<Long> studentIds) {
+        if (studentIds == null || studentIds.isEmpty()) {
+            return;
+        }
+        List<Long> ids = studentIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) {
+            return;
+        }
+        int rows = baseMapper.refreshTotalCredit(ids);
+        log.info("[已修学分] 重算完成，学生数={}，影响行数={}", ids.size(), rows);
+    }
+
+    @Override
+    public int refreshAllTotalCredit() {
+        // 传 null 表示全量：用于历史数据校正（本列在成绩发布链路接入前没有任何写入来源）
+        int rows = baseMapper.refreshTotalCredit(null);
+        log.info("[已修学分] 全量重算完成，影响行数={}", rows);
+        return rows;
+    }
+
+    @Override
     public Student getStudentDetail(Long id) {
         Student student = baseMapper.selectStudentDetail(id);
         BusinessException.throwIf(student == null, ResultCode.STUDENT_NOT_FOUND);
@@ -62,6 +86,7 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
     public void createStudent(StudentDTO dto) {
         validateStuNoUnique(dto.getStuNo(), null);
         validateUsernameUnique(dto.getStuNo(), null);
+        validateGradeYear(dto.getGradeYear());
 
         SysUser user = new SysUser();
         user.setUsername(dto.getStuNo());
@@ -84,6 +109,8 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         student.setEnrollYear(dto.getEnrollYear() == null
                 ? LocalDateTime.now().getYear() : dto.getEnrollYear());
         student.setTotalCredit(BigDecimal.ZERO);
+        // 个人学分上限：留空表示使用系统默认上限（elective.selection.max-credit）
+        student.setCreditLimit(dto.getCreditLimit());
         save(student);
 
         log.info("新增学生成功: {} ({})，初始密码 {}",
@@ -98,6 +125,7 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         BusinessException.throwIf(exist == null, ResultCode.STUDENT_NOT_FOUND);
         validateStuNoUnique(dto.getStuNo(), dto.getId());
         validateUsernameUnique(dto.getStuNo(), exist.getUserId());
+        validateGradeYear(dto.getGradeYear());
 
         Student student = new Student();
         student.setId(dto.getId());
@@ -107,7 +135,16 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
         student.setClassName(dto.getClassName());
         student.setGradeYear(dto.getGradeYear());
         student.setEnrollYear(dto.getEnrollYear());
+        student.setCreditLimit(dto.getCreditLimit());
         updateById(student);
+        if (dto.getCreditLimit() == null) {
+            // updateById 默认忽略 null，清空「个人上限」必须显式 set，
+            // 否则把上限改回「跟随系统默认」是无效操作
+            lambdaUpdate()
+                    .eq(Student::getId, dto.getId())
+                    .set(Student::getCreditLimit, null)
+                    .update();
+        }
 
         SysUser user = new SysUser();
         user.setId(exist.getUserId());
@@ -152,6 +189,19 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
                 "登录账号 " + username + " 已存在");
     }
 
+    /**
+     * 校验年级取值范围。
+     *
+     * <p>页面新增走 DTO 注解，Excel 导入直接调用本服务、不经过 {@code @Valid}，
+     * 因此范围校验必须放在服务层，否则可以导入「年级 99」的学生。</p>
+     *
+     * @param gradeYear 年级，允许为空（落库时默认 1）
+     */
+    private void validateGradeYear(Integer gradeYear) {
+        BusinessException.throwIf(gradeYear != null && (gradeYear < 1 || gradeYear > 8),
+                ResultCode.PARAM_ERROR, "年级需在 1-8 之间");
+    }
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deleteStudent(Long id) {
@@ -160,7 +210,7 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
 
         Long selectionCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getStudentId, id)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         if (selectionCount != null && selectionCount > 0) {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该学生仍有 " + selectionCount + " 条有效选课记录，无法删除");

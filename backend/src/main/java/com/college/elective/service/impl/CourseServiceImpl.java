@@ -89,7 +89,30 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         query.setPageSize(Pages.pageSize(query.getPageSize()));
         IPage<Course> page = baseMapper.selectCoursePage(new Page<>(query.getPageNum(), query.getPageSize()), query);
         fillRemainingCapacity(page.getRecords());
+        fillScheduleText(page.getRecords());
         return PageResult.of(page);
+    }
+
+    /**
+     * 批量回填课程的排课文本。
+     *
+     * <p>列表接口必须带出 {@code scheduleText}，否则前端卡片只能显示「暂未排课」，
+     * 即使排课数据已经存在也会被误判为没排课。这里一次性按课程ID批量查询，
+     * 避免逐条查排课造成 N+1。</p>
+     *
+     * @param courses 课程列表，允许为 {@code null} 或空集合
+     */
+    private void fillScheduleText(List<Course> courses) {
+        if (courses == null || courses.isEmpty()) {
+            return;
+        }
+        List<Long> courseIds = courses.stream().map(Course::getId).collect(Collectors.toList());
+        Map<Long, List<CourseSchedule>> schedulesByCourse = scheduleMapper.selectByCourseIds(courseIds, null)
+                .stream()
+                .collect(Collectors.groupingBy(CourseSchedule::getCourseId));
+        for (Course course : courses) {
+            course.setScheduleText(buildScheduleText(schedulesByCourse.get(course.getId())));
+        }
     }
 
     /**
@@ -192,6 +215,13 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         return course;
     }
 
+    @Override
+    public Course getTeacherCourseDetail(Long courseId) {
+        Course course = getCourseDetail(courseId);
+        checkCourseAccess(course);
+        return course;
+    }
+
     private String buildScheduleText(List<CourseSchedule> schedules) {
         if (schedules == null || schedules.isEmpty()) {
             return "暂无排课";
@@ -212,6 +242,17 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         // 学期为必填项：课程归属学期是排课、选课与统计的关联依据。
         // 此处显式校验，避免依赖 DTO 上的注解校验被绕过时创建出无学期的课程
         BusinessException.throwIf(dto.getSemesterId() == null, ResultCode.PARAM_ERROR, "所属学期不能为空");
+
+        // 数值字段同样在服务层兜底：Excel 导入、内部调用不经过 Controller 的 @Valid，
+        // 只靠 DTO 注解会插入「学分 0 / 学时 0 / 容量 0」的脏课程，
+        // 之后「教室容量 ≥ 课程容量」等校验全部失去意义
+        BusinessException.throwIf(dto.getCredit() == null
+                        || dto.getCredit().compareTo(new BigDecimal("0.5")) < 0,
+                ResultCode.PARAM_ERROR, "学分不能小于 0.5");
+        BusinessException.throwIf(dto.getHours() == null || dto.getHours() < 1,
+                ResultCode.PARAM_ERROR, "总学时必须大于 0");
+        BusinessException.throwIf(dto.getMaxCapacity() == null || dto.getMaxCapacity() < 1,
+                ResultCode.PARAM_ERROR, "课程容量必须大于 0");
 
         validateCourseCodeUnique(dto.getCourseCode(), dto.getSemesterId(), null);
         validateScheduleConflict(dto);
@@ -249,10 +290,10 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         validateCourseCodeUnique(dto.getCourseCode(), semesterId, dto.getId());
         validateScheduleConflict(dto);
 
-        // 容量不允许小于已选人数
+        // 容量不允许小于已选人数（在册口径：已选课 1 + 已修完 2）
         Long selectedCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, dto.getId())
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         long selected = selectedCount == null ? 0L : selectedCount;
 
         // Service 层自行校验容量非空：Controller 上的 @NotNull 只覆盖经过该 Controller 的请求，
@@ -270,7 +311,9 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         course.setId(dto.getId());
         course.setVersion(exist.getVersion());
         course.setSelectedCount((int) selected);
-        updateById(course);
+        // 乐观锁命中冲突时 updateById 返回 false（影响行数为 0）。
+        // 若不检查，接口会返回成功但数据没变，管理员只能靠「刷新后发现没改」察觉
+        BusinessException.throwIf(!updateById(course), ResultCode.DATA_CONFLICT);
 
         // 重建排课：排课依赖 semester_id 关联学期，若写入 null，
         // 将导致按学期查询课表时丢失该课程的排课，故统一使用上方解析出的学期
@@ -534,11 +577,20 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
 
         Long selectedCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, id)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         if (selectedCount != null && selectedCount > 0) {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该课程已有 " + selectedCount + " 名学生选课，请先结课或下架，不能直接删除");
         }
+
+        // 逻辑删除后唯一键 (course_code, semester_id) 仍被占用：
+        // 若不改写编号，同一学期永远无法再创建同编号课程。
+        // 墓碑值带主键，天然唯一；列上限 30，超出时截断（主键在前，唯一性不受影响）。
+        String tombstone = "#D" + id + "#" + course.getCourseCode();
+        Course rename = new Course();
+        rename.setId(id);
+        rename.setCourseCode(tombstone.length() > 30 ? tombstone.substring(0, 30) : tombstone);
+        updateById(rename);
 
         removeById(id);
         scheduleMapper.delete(Wrappers.<CourseSchedule>lambdaQuery()
@@ -593,7 +645,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         checkCourseAccess(course);
         return selectionMapper.selectList(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getCourseId, courseId)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
     }
 
     /**
@@ -608,9 +660,14 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         if (loginUser.isAdmin()) {
             return;
         }
+        // teacherId 为空必须单独拦：双方都是 null 时 Objects.equals 会返回 true，
+        // 未关联教师档案的账号就能看任意课程的名单
+        // 统一用 NOT_COURSE_TEACHER(4004)：与成绩接口口径一致，前端可区分
+        // 「角色不对」与「不是这门课的教师」
         BusinessException.throwIf(!loginUser.isTeacher()
+                        || loginUser.getTeacherId() == null
                         || !Objects.equals(course.getTeacherId(), loginUser.getTeacherId()),
-                ResultCode.ROLE_NOT_ALLOWED, "无权查看该课程的学生名单");
+                ResultCode.NOT_COURSE_TEACHER);
     }
 
     // ==================================================================
@@ -789,7 +846,7 @@ public class CourseServiceImpl extends ServiceImpl<CourseMapper, Course> impleme
         Long selectionCount = effectiveSemester != null
                 ? selectionMapper.countBySemester(effectiveSemester)
                 : selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         vo.setSelectionCount(selectionCount);
 
         Long currentCourseCount = baseMapper.selectCount(Wrappers.<Course>lambdaQuery()

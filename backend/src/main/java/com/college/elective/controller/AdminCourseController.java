@@ -1,6 +1,7 @@
 package com.college.elective.controller;
 
 import com.college.elective.aspect.OperationLog;
+import com.college.elective.common.BatchRunner;
 import com.college.elective.common.PageResult;
 import com.college.elective.common.Result;
 import com.college.elective.dto.CourseDTO;
@@ -8,12 +9,15 @@ import com.college.elective.dto.CourseQueryDTO;
 import com.college.elective.entity.Course;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.CourseService;
+import com.college.elective.vo.BatchResultVO;
 import com.college.elective.vo.StatisticsVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
 
 /**
  * 管理员课程管理接口。
@@ -72,6 +76,25 @@ public class AdminCourseController {
     public Result<Void> updateStatus(@PathVariable Long id, @PathVariable Integer status) {
         courseService.updateStatus(id, status);
         return Result.success("课程状态更新成功", null);
+    }
+
+    @Operation(summary = "批量变更课程状态", description = "0-下架 1-正常 2-已结课")
+    @OperationLog(module = "课程管理", operation = "批量变更课程状态")
+    @PostMapping("/batch/status")
+    public Result<BatchResultVO> batchStatus(@RequestBody List<Long> ids,
+                                             @RequestParam Integer status) {
+        BatchResultVO result = BatchRunner.run(ids, id -> courseService.updateStatus(id, status),
+            id -> courseService.getCourseDetail(id).getCourseName());
+        return Result.success(result.summary("批量变更课程状态"), result);
+    }
+
+    @Operation(summary = "批量删除课程", description = "已有人选课的课程会失败，逐条返回原因")
+    @OperationLog(module = "课程管理", operation = "批量删除课程")
+    @PostMapping("/batch/delete")
+    public Result<BatchResultVO> batchDelete(@RequestBody List<Long> ids) {
+        BatchResultVO result = BatchRunner.run(ids, courseService::deleteCourse,
+            id -> courseService.getCourseDetail(id).getCourseName());
+        return Result.success(result.summary("批量删除课程"), result);
     }
 
     @Operation(summary = "预热选课缓存", description = "将课程余量与已选学生写入 Redis，提升选课性能")

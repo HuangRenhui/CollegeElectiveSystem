@@ -50,7 +50,70 @@
         <if test="query.onlyAvailable != null and query.onlyAvailable">
             AND c.selected_count &lt; c.max_capacity
         </if>
-        ORDER BY c.semester_id DESC, c.id DESC
+        <!-- 学生选课页列表筛选：可选 = 有余量且未选；已满 = 无余量；已选 = 该生本学期已选
+             过滤依据是 DB 的 selected_count，Redis 实时余量在服务层再精修一次 -->
+        <if test="query.selectionFilter == 'available'">
+            AND c.selected_count &lt; c.max_capacity
+            <if test="query.filterStudentId != null">
+                AND NOT EXISTS (
+                    SELECT 1 FROM course_selection sel
+                    WHERE sel.course_id = c.id
+                      AND sel.student_id = #{query.filterStudentId}
+                      AND sel.semester_id = c.semester_id
+                      AND sel.status IN (1, 2)
+                      AND sel.deleted = 0
+                )
+            </if>
+        </if>
+        <if test="query.selectionFilter == 'full'">
+            AND c.selected_count &gt;= c.max_capacity
+        </if>
+        <if test="query.selectionFilter == 'selected'">
+            <choose>
+                <when test="query.filterStudentId != null">
+                    AND EXISTS (
+                        SELECT 1 FROM course_selection sel
+                        WHERE sel.course_id = c.id
+                          AND sel.student_id = #{query.filterStudentId}
+                          AND sel.semester_id = c.semester_id
+                          AND sel.status IN (1, 2)
+                          AND sel.deleted = 0
+                    )
+                </when>
+                <otherwise>
+                    AND 1 = 0
+                </otherwise>
+            </choose>
+        </if>
+        <!-- 排除该生本学期已选课程：status=1 重复选会撞唯一键，status=2 已绑定成绩不可再选；
+             已退选（status=0）不拦，允许重新代选复用原记录 -->
+        <if test="query.excludeStudentId != null">
+            AND NOT EXISTS (
+                SELECT 1 FROM course_selection sel
+                WHERE sel.course_id = c.id
+                  AND sel.student_id = #{query.excludeStudentId}
+                  AND sel.semester_id = c.semester_id
+                  AND sel.status IN (1, 2)
+                  AND sel.deleted = 0
+            )
+        </if>
+        <!-- 可退选的已选课程排最前：学生进「已选」列表最常做的是退课，
+             把能退的顶到前面可省去翻页查找。
+             判定与服务层 resolveDropBlockReason 对齐：在选(status=1)、未录成绩、
+             课程可退选、未结课。filterStudentId 为空时（管理端课程管理）该排序不生效 -->
+        ORDER BY
+        <if test="query.filterStudentId != null">
+            CASE WHEN EXISTS (
+            SELECT 1 FROM course_selection sel2
+            WHERE sel2.course_id = c.id
+            AND sel2.student_id = #{query.filterStudentId}
+            AND sel2.semester_id = c.semester_id
+            AND sel2.deleted = 0
+            AND sel2.status = 1
+            AND sel2.score IS NULL
+            ) AND c.selectable = 1 AND c.status &lt;&gt; 2 THEN 0 ELSE 1 END ASC,
+        </if>
+        c.semester_id DESC, c.id DESC
     </select>
 
     <select id="selectCourseDetail" resultType="com.college.elective.entity.Course">
@@ -87,7 +150,9 @@
         SET c.selected_count = (SELECT COUNT(*)
                                 FROM course_selection cs
                                 WHERE cs.course_id = c.id
-                                  AND cs.status = 1
+                                  <!-- 已选人数 = 在册人数：已选课(1) 与 已修完(2) 都占容量。
+                                       只统计 1 会在成绩发布后把人从人数里扣掉，导致教师端人数骤降 -->
+                                  AND cs.status IN (1, 2)
                                   AND cs.deleted = 0),
             c.update_time    = NOW()
         WHERE c.id = #{courseId}

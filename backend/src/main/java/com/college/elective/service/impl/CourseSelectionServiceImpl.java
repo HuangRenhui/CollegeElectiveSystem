@@ -19,9 +19,11 @@ import com.college.elective.security.SecurityUtils;
 import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.MailNoticeService;
 import com.college.elective.service.MessageNoticeService;
+import com.college.elective.service.SelectionSwitchService;
 import com.college.elective.service.SemesterService;
 import com.college.elective.vo.ConflictVO;
 import com.college.elective.vo.QueueStatusVO;
+import com.college.elective.vo.SelectionQuotaVO;
 import com.college.elective.vo.SelectionResultVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -39,6 +41,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 /**
  * 选课服务实现。
@@ -118,6 +121,12 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * 学期服务：选课开关与时间窗口以「当前学期」为准；冲突检测的学期由调用方显式传入
      */
     private final SemesterService semesterService;
+
+    /**
+     * 选课开关服务：Redis 动态开关的读取与自动关闭统一放在这里，
+     * 避免本类与管理端各写一套判定导致口径漂移
+     */
+    private final SelectionSwitchService selectionSwitchService;
 
     /**
      * 排课 Mapper：冲突检测需要目标课程与该生已选课程的排课明细
@@ -676,7 +685,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         BigDecimal selected = baseMapper.sumSelectedCredit(studentId, semesterId);
         BigDecimal credit = course.getCredit() == null ? BigDecimal.ZERO : course.getCredit();
         BigDecimal total = selected.add(credit);
-        BigDecimal limit = BigDecimal.valueOf(properties.getSelection().getMaxCredit());
+        BigDecimal limit = resolveCreditLimit(studentId);
 
         if (total.compareTo(limit) > 0) {
             // stripTrailingZeros + toPlainString：避免提示出现「30.00」或被格式化成科学计数法
@@ -685,6 +694,25 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
                     total.stripTrailingZeros().toPlainString(),
                     limit.stripTrailingZeros().toPlainString()));
         }
+    }
+
+    /**
+     * 解析该生的选课学分上限。
+     *
+     * <p>优先取学生个人的 {@code credit_limit}（管理员可为个别学生放宽/收紧），
+     * 未设置或非正数时回落到系统默认上限 {@code elective.selection.max-credit}。
+     * 个人上限为 0 视为未设置，避免误配成 0 导致学生完全无法选课。</p>
+     *
+     * @param studentId 学生ID
+     * @return 本次选课生效的学分上限
+     */
+    private BigDecimal resolveCreditLimit(Long studentId) {
+        Student student = studentMapper.selectById(studentId);
+        if (student != null && student.getCreditLimit() != null
+                && student.getCreditLimit().compareTo(BigDecimal.ZERO) > 0) {
+            return student.getCreditLimit();
+        }
+        return BigDecimal.valueOf(properties.getSelection().getMaxCredit());
     }
 
     /**
@@ -710,8 +738,8 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         BusinessException.throwIf(!properties.getSelection().isEnabled(), ResultCode.SELECTION_CLOSED);
 
         // 2. Redis 动态开关：只有显式的 off 才算关闭，key 不存在按开启处理，避免运维漏配导致选课不可用
-        String state = stringRedisTemplate.opsForValue().get(RedisKeys.SELECTION_SWITCH);
-        BusinessException.throwIf("off".equalsIgnoreCase(state), ResultCode.SELECTION_CLOSED);
+        //    判定统一走 SelectionSwitchService，管理端展示与这里共用同一口径
+        BusinessException.throwIf(!selectionSwitchService.isSwitchOn(), ResultCode.SELECTION_CLOSED);
 
         // 3. 学期状态
         Semester semester = semesterService.getCurrentSemester();
@@ -773,12 +801,13 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         if (Constants.SELECTION_DROPPED.equals(selection.getStatus())) {
             throw new BusinessException(ResultCode.COURSE_NOT_SELECTED);
         }
-        BusinessException.throwIf(!Constants.SELECTION_SELECTED.equals(selection.getStatus()),
-            ResultCode.DROP_NOT_ALLOWED, "该课程已修完，无法退课");
 
-        // 3. 已录入成绩的课程禁止退课（score 为冗余字段，由成绩录入流程回写）
-        BusinessException.throwIf(selection.getScore() != null,
-            ResultCode.DROP_NOT_ALLOWED, "该课程已录入成绩，无法退课");
+        // 3. 与列表闸门同源（resolveDropBlockReason）：已修完 / 已录入成绩 /
+        //    课程不可退 / 已结课，提示文案与前端 tooltip 完全一致，
+        //    避免「页面说能退、接口说不能」的两套判定
+        String blockReason = resolveDropBlockReason(selection, course);
+        BusinessException.throwIf(blockReason != null,
+            ResultCode.DROP_NOT_ALLOWED, blockReason);
 
         // 4. 归还 Redis 余量。脚本返回 0-归还成功 / 1-该生不在已选集合中
         //    注意：Redis 失败不阻断退课——数据库才是权威数据，
@@ -836,25 +865,78 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
     }
 
     @Override
-    public PageResult<CourseSelection> pageMySelections(Long pageNum, Long pageSize, Long semesterId, Integer status) {
+    public int backfillSelectionScoreFromGrades() {
+        int rows = baseMapper.backfillSelectionScoreFromGrades();
+        if (rows > 0) {
+            log.info("[数据校正] 用已发布成绩回填选课总评，影响行数={}", rows);
+        }
+        return rows;
+    }
+
+    @Override
+    public PageResult<CourseSelection> pageMySelections(Long pageNum, Long pageSize, Long semesterId,
+                                                        Integer status, String courseType,
+                                                        String teacherName, String action) {
         Long studentId = SecurityUtils.requireStudentId();
         IPage<CourseSelection> page = baseMapper.selectStudentSelections(
-            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), studentId, semesterId, status);
+            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), studentId, semesterId, status, null, null,
+            StrUtil.blankToDefault(StrUtil.trim(courseType), null),
+            StrUtil.blankToDefault(StrUtil.trim(teacherName), null),
+            StrUtil.blankToDefault(StrUtil.trim(action), null));
+        // 回填退选闸门：前端据此禁用按钮并给出原因，不必等点击后由后端报 3009
+        fillDropGate(page.getRecords());
+        // 回填上课时间：列表页要展示「星期 节次 周次 教室」，单表查询取不到排课
+        fillScheduleText(page.getRecords());
         return PageResult.of(page);
     }
 
     @Override
-    public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize, String keyword) {
+    public SelectionQuotaVO getMyQuota() {
+        Long studentId = SecurityUtils.requireStudentId();
+        Long semesterId = semesterService.getCurrentSemesterId();
+
+        Student student = studentMapper.selectById(studentId);
+        BigDecimal personal = student == null ? null : student.getCreditLimit();
+        boolean usePersonal = personal != null && personal.compareTo(BigDecimal.ZERO) > 0;
+
+        SelectionQuotaVO vo = new SelectionQuotaVO();
+        vo.setPersonalLimit(usePersonal);
+        vo.setCreditLimit(usePersonal
+                ? personal
+                : BigDecimal.valueOf(properties.getSelection().getMaxCredit()));
+        BigDecimal selected = semesterId == null
+                ? BigDecimal.ZERO
+                : baseMapper.sumSelectedCredit(studentId, semesterId);
+        vo.setSelectedCredit(selected == null ? BigDecimal.ZERO : selected);
+        vo.setSemesterId(semesterId);
+        Semester current = semesterService.getCurrentSemester();
+        vo.setSemesterName(current == null ? null : current.getSemesterName());
+        return vo;
+    }
+
+    @Override
+    public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize,
+                                                          String keyword, Boolean scoreEntered) {
         checkCourseAccess(courseId);
         IPage<CourseSelection> page = baseMapper.selectCourseStudents(
-            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), courseId, keyword);
+            new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)), courseId,
+            StrUtil.blankToDefault(StrUtil.trim(keyword), null), scoreEntered);
         return PageResult.of(page);
+    }
+
+    @Override
+    public List<CourseSelection> listCourseStudentsForExport(Long courseId) {
+        checkCourseAccess(courseId);
+        return baseMapper.selectCourseStudentList(courseId);
     }
 
     /**
      * 校验当前用户是否有权访问指定课程的名单。
      *
      * <p>管理员不受限；教师仅能访问自己授课的课程。</p>
+     *
+     * <p>{@code teacherId} 为空必须单独拦：双方都是 null 时 {@code Objects.equals}
+     * 会返回 true，未关联教师档案的账号就能看到任意课程的名单。</p>
      *
      * @param courseId 课程ID
      */
@@ -866,7 +948,10 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         if (loginUser.isAdmin()) {
             return;
         }
-        BusinessException.throwIf(!loginUser.isTeacher() || !Objects.equals(course.getTeacherId(), loginUser.getTeacherId()), ResultCode.ROLE_NOT_ALLOWED, "无权查看该课程的学生名单");
+        BusinessException.throwIf(!loginUser.isTeacher()
+                || loginUser.getTeacherId() == null
+                || !Objects.equals(course.getTeacherId(), loginUser.getTeacherId()),
+            ResultCode.NOT_COURSE_TEACHER);
     }
 
     /**
@@ -1180,6 +1265,8 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         // 1. 分页查询课程（SQL 已联表教师、院系、学期，并支持各类筛选条件）
         query.setPageNum(Pages.pageNum(query.getPageNum()));
         query.setPageSize(Pages.pageSize(query.getPageSize()));
+        // 「已选/可选」筛选依赖学生身份，必须由服务层注入，不能信任前端传值
+        query.setFilterStudentId(studentId);
         IPage<Course> page = courseMapper.selectCoursePage(new Page<>(query.getPageNum(), query.getPageSize()), query);
         List<Course> courses = page.getRecords();
         if (courses.isEmpty()) {
@@ -1200,9 +1287,107 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
             course.setSelected(selectedCourseIds.contains(course.getId()));
         }
 
-        // 5. 批量填充「历史平均分」展示字段
-        fillAvgScores(courses);
+        // 5. 已选课程回填退选闸门：与 dropCourse 共用同一套判定，
+        //    前端据此禁用「退选」并展示原因，避免点击后才被 3009 打断
+        fillCourseDropGate(courses, studentId, semesterId);
+
+        // 6. 用 Redis 实时余量精修「可选/已满」筛选结果（见方法注释）
+        List<Course> refined = refineByRealtimeCapacity(courses, query.getSelectionFilter());
+        if (refined.size() != courses.size()) {
+            page.setRecords(refined);
+            page.setTotal(Math.max(0, page.getTotal() - (courses.size() - refined.size())));
+        }
+
+        // 6. 批量填充「历史平均分」展示字段
+        fillAvgScores(refined);
         return PageResult.of(page);
+    }
+
+    /**
+     * 给列表中「已选」的课程回填退选闸门。
+     *
+     * <p>判定完全复用 {@link #resolveDropBlockReason}，与 {@link #dropCourse(Long)}
+     * 的拦截条件一一对应；前端只负责渲染，不再自己拼「status=1 就能退」的条件。</p>
+     *
+     * <p>选课记录按课程批量查询，一页 N 门已选课程只产生 1 次查询。</p>
+     *
+     * @param courses    当前页课程（已回填 {@code selected}）
+     * @param studentId  学生ID
+     * @param semesterId 查询学期
+     */
+    private void fillCourseDropGate(List<Course> courses, Long studentId, Long semesterId) {
+        List<Course> selectedCourses = courses.stream()
+                .filter(c -> Boolean.TRUE.equals(c.getSelected()))
+                .toList();
+        if (selectedCourses.isEmpty()) {
+            return;
+        }
+        List<Long> courseIds = selectedCourses.stream().map(Course::getId).toList();
+        List<CourseSelection> selections = baseMapper.selectStudentSelectionsByCourseIds(
+                studentId, semesterId, courseIds);
+        Map<Long, CourseSelection> byCourse = new HashMap<>(selections.size());
+        for (CourseSelection selection : selections) {
+            byCourse.putIfAbsent(selection.getCourseId(), selection);
+        }
+        for (Course course : selectedCourses) {
+            CourseSelection selection = byCourse.get(course.getId());
+            String reason = selection == null
+                    ? "未找到选课记录，不可退选"
+                    : resolveDropBlockReason(selection, course);
+            course.setDropAllowed(reason == null);
+            course.setDropBlockReason(reason);
+        }
+    }
+
+    /**
+     * 用 Redis 实时余量精修「可选 / 已满」筛选结果。
+     *
+     * <p><b>为什么 SQL 过滤后还要再筛一次</b>：SQL 依据 {@code course.selected_count}，
+     * 该计数由选课流程与定时任务维护，选课高峰期间可能与 Redis 余量存在短暂偏差，
+     * 导致余量已经是 0 的课程仍出现在「可选」列表里，学生点进去才被拒绝。</p>
+     *
+     * <p>余量为 null 时按「有余量」处理，与 {@code loadRemainingCapacity} 的兜底一致。</p>
+     *
+     * @param courses 已回填 {@code remainingCapacity} 的课程列表
+     * @param filter  列表筛选：available/full 才需要精修，其它取值原样返回
+     * @return 精修后的课程列表（不修改入参集合）
+     */
+    private List<Course> refineByRealtimeCapacity(List<Course> courses, String filter) {
+        boolean available = "available".equals(filter);
+        boolean full = "full".equals(filter);
+        if (courses.isEmpty() || (!available && !full)) {
+            return courses;
+        }
+        List<Course> result = new ArrayList<>(courses.size());
+        for (Course course : courses) {
+            Integer remaining = course.getRemainingCapacity();
+            boolean hasRemaining = remaining == null || remaining > 0;
+            if (available && !hasRemaining) {
+                continue;
+            }
+            if (full && hasRemaining) {
+                continue;
+            }
+            result.add(course);
+        }
+        return result;
+    }
+
+    /**
+     * 教务代选弹窗的「可选课程」列表：在学生视角列表基础上排除该生已选课程。
+     *
+     * <p><b>为什么不直接改 {@link #pageAvailableCourses}</b>：学生选课页需要保留已选课程
+     * 来展示「已选」状态并统计已选学分，若通用方法一律排除，学生端的学分汇总会恒为 0。
+     * 因此排除条件只由本方法（管理端专用）注入。</p>
+     *
+     * @param query     查询条件
+     * @param studentId 目标学生ID（来自路径参数，调用方已校验管理员角色）
+     * @return 该生尚未选修的课程分页
+     */
+    @Override
+    public PageResult<Course> pageStudentAvailableCourses(CourseQueryDTO query, Long studentId) {
+        query.setExcludeStudentId(studentId);
+        return pageAvailableCourses(query, studentId);
     }
 
     /**
@@ -1302,11 +1487,14 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * @param pageSize   每页条数
      * @param semesterId 学期ID（可选，不传则查询全部学期）
      * @param status     选课状态（可选）：0-已退选 1-已选课 2-已修完
+     * @param selectType 选课方式（可选）：1-学生自选 2-教务代选
+     * @param keyword    课程名称/编号关键字（可选）
      * @return 分页选课记录
      */
     @Override
     public PageResult<CourseSelection> pageStudentSelections(Long studentId, Long pageNum,
-                                                             Long pageSize, Long semesterId, Integer status) {
+                                                             Long pageSize, Long semesterId, Integer status,
+                                                             Integer selectType, String keyword) {
         requireAdmin();
         BusinessException.throwIf(studentId == null, ResultCode.PARAM_ERROR);
         // 学生可能已被删除，提前拦截给出明确提示，避免返回空列表被误认为「该生没选课」
@@ -1316,8 +1504,121 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         // 分页参数经 Pages 归一化（null/越界等异常输入统一兜底为合法值）
         IPage<CourseSelection> page = baseMapper.selectStudentSelections(
             new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)),
-            studentId, semesterId, status);
+            studentId, semesterId, status,
+            selectType, StrUtil.blankToDefault(StrUtil.trim(keyword), null), null, null, null);
+        // 代退选弹窗与「我的选课」共用同一套闸门，避免两处判定不一致
+        fillDropGate(page.getRecords());
         return PageResult.of(page);
+    }
+
+    /**
+     * 批量回填选课记录的排课文本（星期 / 节次 / 周次 / 教室）。
+     *
+     * <p>「我的选课」要展示上课时间，而选课记录表本身只有 course_id：
+     * 这里按学期分组批量查排课，避免逐条回表（一页 10 条就是 10 次额外查询）。</p>
+     *
+     * @param records 选课记录列表（可为空）
+     */
+    private void fillScheduleText(List<CourseSelection> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        Map<Long, List<Long>> courseIdsBySemester = new LinkedHashMap<>();
+        for (CourseSelection record : records) {
+            if (record.getSemesterId() == null || record.getCourseId() == null) {
+                continue;
+            }
+            courseIdsBySemester.computeIfAbsent(record.getSemesterId(), k -> new ArrayList<>())
+                .add(record.getCourseId());
+        }
+        Map<Long, String> textByCourse = new HashMap<>();
+        courseIdsBySemester.forEach((semesterId, courseIds) ->
+            scheduleMapper.selectByCourseIds(courseIds, semesterId).forEach(schedule ->
+                textByCourse.merge(schedule.getCourseId(), scheduleTextOf(schedule),
+                    (a, b) -> a + "；" + b)));
+        for (CourseSelection record : records) {
+            // 一门课可能有多段排课，用「；」拼接；完全没排课时给出明确文案而不是空串
+            record.setScheduleText(textByCourse.getOrDefault(record.getCourseId(), "暂未排课"));
+        }
+    }
+
+    /**
+     * 单段排课的可读文本，形如「周三 3-4节 1-16周 A101」。
+     *
+     * @param schedule 排课记录（已联表教室）
+     * @return 展示文本；教室为空时只返回时间部分
+     */
+    private String scheduleTextOf(CourseSchedule schedule) {
+        String text = String.format("%s %s %s",
+            ScheduleConflictUtils.dayText(schedule.getDayOfWeek()),
+            ScheduleConflictUtils.sectionText(schedule.getStartSection(), schedule.getEndSection()),
+            ScheduleConflictUtils.weekText(defaultStartWeek(schedule), defaultEndWeek(schedule),
+                schedule.getWeekType()));
+        String room = StrUtil.nullToEmpty(schedule.getBuilding()) + StrUtil.nullToEmpty(schedule.getRoomNo());
+        return room.isBlank() ? text : text + " " + room;
+    }
+
+    /**
+     * 回填「是否可退选」与不可退选原因。
+     *
+     * <p>退选条件原先只写在 {@link #dropCourse(Long)} 里，前端各页面各自判断
+     * （一处看 {@code score}、一处不看），会出现「按钮可点但接口报 3009」。
+     * 这里统一计算并随列表返回，前端只负责渲染。</p>
+     *
+     * <p>课程信息按批查询，避免逐行回表（一页 10 条就是 10 次额外查询）。</p>
+     *
+     * @param records 选课记录列表（可为空）
+     */
+    private void fillDropGate(List<CourseSelection> records) {
+        if (records == null || records.isEmpty()) {
+            return;
+        }
+        List<Long> courseIds = records.stream()
+            .map(CourseSelection::getCourseId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+        Map<Long, Course> courseMap = courseIds.isEmpty()
+            ? Map.of()
+            : courseMapper.selectBatchIds(courseIds).stream()
+                .collect(Collectors.toMap(Course::getId, c -> c, (a, b) -> a));
+        for (CourseSelection row : records) {
+            String reason = resolveDropBlockReason(row, courseMap.get(row.getCourseId()));
+            row.setDropAllowed(reason == null);
+            row.setDropBlockReason(reason);
+        }
+    }
+
+    /**
+     * 判定单条选课记录为何不可退选。
+     *
+     * <p>与 {@code dropCourse} 的实际拦截条件一一对应；返回 {@code null} 表示可退。
+     * 顺序按「学生最能理解的原因」排列：先状态，再成绩，最后课程自身状态。</p>
+     *
+     * @param selection 选课记录
+     * @param course    对应课程（可能为 null，表示课程已删除）
+     * @return 不可退选原因；可退选时返回 {@code null}
+     */
+    private String resolveDropBlockReason(CourseSelection selection, Course course) {
+        if (Constants.SELECTION_DROPPED.equals(selection.getStatus())) {
+            return "该课程已退选";
+        }
+        if (!Constants.SELECTION_SELECTED.equals(selection.getStatus())) {
+            return "该课程已修完，不可退选";
+        }
+        if (selection.getScore() != null) {
+            return "该课程已录入成绩，不可退选";
+        }
+        if (course == null) {
+            return "课程不存在或已删除";
+        }
+        if (!Constants.STATUS_ENABLED.equals(course.getSelectable())) {
+            return "该课程不允许退选";
+        }
+        if (Constants.COURSE_STATUS_FINISHED.equals(course.getStatus())) {
+            return "课程已结课，不可退选";
+        }
+        return null;
     }
 
     /**
@@ -1471,6 +1772,12 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         BusinessException.throwIf(existing != null && Constants.SELECTION_SELECTED.equals(existing.getStatus()),
             ResultCode.COURSE_ALREADY_SELECTED);
 
+        // 已修完（status = 2）的记录不能复用：它已绑定成绩，重置为「已选课」会出现
+        // 「刚代选就显示成绩」；同一学期同一课程本就不存在第二次修读
+        BusinessException.throwIf(existing != null
+                && Constants.SELECTION_FINISHED.equals(existing.getStatus()),
+            ResultCode.COURSE_FINISHED_CANNOT_SELECT);
+
         LocalDateTime now = LocalDateTime.now();
 
         if (existing == null) {
@@ -1486,7 +1793,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
             return;
         }
 
-        // 复用历史记录（status = 0 已退选 / status = 2 已修完重修）：
+        // 复用历史记录（status = 0 已退选）：
         // 重置为「已选课」，同时清空上次的退选时间，并标记为管理员代选。
         // 注意：updateById / update(null, wrapper) 默认忽略 null 值，
         // dropTime 必须用 set(SFunction, null) 显式声明才能真正清空该列。
@@ -1604,6 +1911,24 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
 
         ElectiveProperties.Selection queue = properties.getSelection();
         long now = System.currentTimeMillis();
+
+        // 未启用排队：不写任何 Redis 排队数据，直接返回「可立即选课」状态。
+        // 否则首次取号时 qstart 以当前时刻为基准，叫号进度从 0 开始，
+        // 前端会误以为需要排队，白白等待一个轮询周期
+        if (!queue.isQueueEnabled()) {
+            QueueStatusVO vo = new QueueStatusVO();
+            vo.setCourseId(courseId);
+            vo.setMySeq(0L);
+            vo.setCurrentSeq(0L);
+            vo.setAheadCount(0L);
+            vo.setQueuedCount(0L);
+            vo.setEstimatedWaitSeconds(0L);
+            vo.setTokenValid(true);
+            vo.setTokenTtlSeconds(0L);
+            vo.setQueueEnabled(false);
+            vo.setMessage("当前无需排队，可直接选课");
+            return vo;
+        }
 
         Long seq = stringRedisTemplate.execute(
             acquireQueueTokenScript,
@@ -1751,6 +2076,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         vo.setAheadCount(admitted ? 0L : mySeq - currentSeq);
         vo.setTokenValid(tokenValid);
         vo.setTokenTtlSeconds(tokenTtl == null ? 0L : tokenTtl);
+        vo.setQueueEnabled(queue.isQueueEnabled());
 
         long waitSeconds = admitted ? 0L
             : (long) Math.ceil((mySeq - currentSeq) / (double) perSecond);
