@@ -5,6 +5,14 @@ export function listCourses(params) {
   return request({ url: '/student/courses', method: 'get', params })
 }
 
+/**
+ * 我的选课学分额度：本学期已选学分 + 生效上限。
+ * 上限优先取学生个人设置，未设置时取系统默认，用于选课页展示与超限前置提示。
+ */
+export function getSelectionQuota() {
+  return request({ url: '/student/selection/quota', method: 'get' })
+}
+
 /** 课程详情 */
 export function getCourseDetail(id) {
   return request({ url: `/student/courses/${id}`, method: 'get' })
@@ -102,17 +110,12 @@ export function getMyReview(courseId) {
   return request({ url: `/student/reviews/${courseId}`, method: 'get' })
 }
 
-/** 删除（撤回）我的评价 */
-export function deleteMyReview(id) {
-  return request({ url: `/student/reviews/${id}`, method: 'delete' })
-}
-
 /** 课程评价汇总（平均分、各维度得分、评价人数） */
 export function getCourseReviewSummary(courseId) {
   return request({ url: `/student/courses/${courseId}/review-summary`, method: 'get' })
 }
 
-/** 课程公开评价列表（匿名） */
-export function listCourseReviews(courseId, params) {
-  return request({ url: `/student/courses/${courseId}/reviews`, method: 'get', params })
+/** 课程评价明细（仅已公开、评教结束后可见，姓名由后端统一匿名） */
+export function listCourseReviews(courseId, params, config = {}) {
+  return request({ url: `/student/courses/${courseId}/reviews`, method: 'get', params, ...config })
 }
