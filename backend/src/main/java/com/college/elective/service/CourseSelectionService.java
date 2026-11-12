@@ -57,13 +57,12 @@ public interface CourseSelectionService extends IService<CourseSelection> {
      * @param pageNum  页码
      * @param pageSize 每页条数
      * @param keyword  姓名或学号模糊搜索（可选）
-     * @param status   选课状态（可选）：0-已退选 1-已选课 2-已修完
      * @param scoreEntered 成绩是否已录入（可选），true 只看已录入，false 只看未录入
-     * @return 分页选课记录
+     * @return 分页选课记录（仅当前在册学生，已退选不展示）
      */
     PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum,
                                                    Long pageSize, String keyword,
-                                                   Integer status, Boolean scoreEntered);
+                                                   Boolean scoreEntered);
 
     /**
      * 重算课程已选人数（运维兜底）。

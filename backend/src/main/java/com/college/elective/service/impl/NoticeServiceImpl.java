@@ -52,6 +52,8 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
     /** 目标角色：学生 / 教师 */
     private static final String TARGET_STUDENT = "STUDENT";
     private static final String TARGET_TEACHER = "TEACHER";
+    /** 公告类型：选课。选课安排面向学生，教师端不展示 */
+    private static final String NOTICE_TYPE_SELECTION = "SELECTION";
     /** 置顶锁 TTL：正常一次置顶在毫秒级完成，5 秒足够覆盖事务提交，异常时也能自愈 */
     private static final long TOP_LOCK_SECONDS = 5L;
 
@@ -107,6 +109,9 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
                 // 因 AND 优先级高于 OR，草稿公告（status = 0）会被一并查出，造成越权泄露。
                 .and(w -> w.eq(Notice::getTargetRole, "ALL")
                         .or().eq(StrUtil.isNotBlank(role), Notice::getTargetRole, role))
+                // 选课类公告只面向学生：历史数据里若存在 targetRole=ALL 的选课公告，
+                // 也不能出现在教师端（教师端筛选也不再提供该类型）
+                .ne(TARGET_TEACHER.equals(role), Notice::getNoticeType, NOTICE_TYPE_SELECTION)
                 .orderByDesc(Notice::getTopFlag)
                 .orderByDesc(Notice::getPublishTime)
                 .last("LIMIT " + size));
@@ -133,7 +138,10 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         LoginUser viewer = SecurityUtils.getLoginUser();
         boolean published = Integer.valueOf(1).equals(notice.getStatus());
         String target = StrUtil.blankToDefault(notice.getTargetRole(), "ALL");
-        boolean visible = "ALL".equals(target) || Objects.equals(target, viewer.getRole());
+        boolean visible = ("ALL".equals(target) || Objects.equals(target, viewer.getRole()))
+            // 与列表口径一致：选课类公告教师不可见（含历史 targetRole=ALL 的数据）
+            && !(TARGET_TEACHER.equals(viewer.getRole())
+                 && NOTICE_TYPE_SELECTION.equals(notice.getNoticeType()));
         BusinessException.throwIf(!published || !visible, ResultCode.DATA_NOT_FOUND, "公告不存在");
         baseMapper.increaseViewCount(id);
         notice.setViewCount((notice.getViewCount() == null ? 0 : notice.getViewCount()) + 1);
@@ -162,7 +170,7 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         notice.setPublisherId(loginUser.getUserId());
         notice.setPublisher(loginUser.getRealName());
         notice.setNoticeType(StrUtil.blankToDefault(notice.getNoticeType(), "SYSTEM"));
-        notice.setTargetRole(StrUtil.blankToDefault(notice.getTargetRole(), "ALL"));
+        notice.setTargetRole(resolveTargetRole(notice.getNoticeType(), notice.getTargetRole()));
         notice.setTopFlag(notice.getTopFlag() == null ? 0 : notice.getTopFlag());
 
         // 表单里也能直接勾选置顶，必须与独立置顶接口走同一套「同范围只留一条」规则，
@@ -209,10 +217,16 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
         update.setStatus(status);
         if (Integer.valueOf(1).equals(status)) {
             update.setPublishTime(LocalDateTime.now());
+            // 先按类型收敛可见范围再清置顶：草稿可能建于「选课仅发学生」规则之前，
+            // 发布时兜底改为仅学生可见，避免教师端收到选课公告
+            String effectiveTarget = resolveTargetRole(notice.getNoticeType(), notice.getTargetRole());
+            if (!effectiveTarget.equals(StrUtil.blankToDefault(notice.getTargetRole(), TARGET_ALL))) {
+                update.setTargetRole(effectiveTarget);
+            }
             // 草稿期间置顶的公告，重新发布时可能与已生效的同范围置顶冲突：
             // 发布前先让位，保证学生/教师永远只看到一条置顶
             if (Integer.valueOf(TOP_ON).equals(notice.getTopFlag())) {
-                withTopLock(() -> clearConflictingTop(notice.getTargetRole(), id));
+                withTopLock(() -> clearConflictingTop(effectiveTarget, id));
             }
         }
         updateById(update);
@@ -288,6 +302,20 @@ public class NoticeServiceImpl extends ServiceImpl<NoticeMapper, Notice> impleme
                 .or().eq(Notice::getTargetRole, target));
         }
         update(wrapper);
+    }
+
+    /**
+     * 收敛公告的可见范围。
+     *
+     * <p>「选课」类公告统一为仅学生可见：类型与目标角色本是两个独立字段，
+     * 但选课安排对教师没有业务含义，教师端也不再提供该类型筛选。
+     * 保存、发布都走这里，避免只改前端表单而被接口绕过。</p>
+     */
+    private String resolveTargetRole(String noticeType, String targetRole) {
+        if (NOTICE_TYPE_SELECTION.equals(noticeType)) {
+            return TARGET_STUDENT;
+        }
+        return StrUtil.blankToDefault(targetRole, TARGET_ALL);
     }
 
     /**

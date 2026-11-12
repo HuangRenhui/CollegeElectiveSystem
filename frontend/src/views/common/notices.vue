@@ -11,7 +11,7 @@
 
         <el-select v-model="typeFilter" placeholder="公告类型" clearable style="width: 150px">
           <el-option
-            v-for="item in NOTICE_TYPE_OPTIONS"
+            v-for="item in typeOptions"
             :key="item.value"
             :label="item.label"
             :value="item.value"
@@ -117,10 +117,20 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { Refresh, Search } from '@element-plus/icons-vue'
 import dayjs from 'dayjs'
 import { useAppStore } from '@/store/modules/app'
+import { useUserStore } from '@/store/modules/user'
 import { getNoticeDetail, listNotices } from '@/api/common'
 import { NOTICE_TYPE_OPTIONS, noticeTypeTag, noticeTypeText } from '@/utils/dict'
 
 const appStore = useAppStore()
+const userStore = useUserStore()
+
+// 教师端不提供「选课」类型筛选：选课类公告面向学生发布，
+// 教师关注的是系统通知与考试安排。学生端保持三类全量。
+const typeOptions = computed(() =>
+  userStore.isTeacher
+    ? NOTICE_TYPE_OPTIONS.filter((item) => item.value !== 'SELECTION')
+    : NOTICE_TYPE_OPTIONS
+)
 
 const loading = ref(false)
 const readFilter = ref('all')

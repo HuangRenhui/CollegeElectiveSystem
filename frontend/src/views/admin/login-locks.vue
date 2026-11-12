@@ -206,6 +206,11 @@ async function handleUnlockAll() {
 </script>
 
 <style scoped lang="scss">
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 表格吃满卡片剩余高度，分页贴底 */
 .page-container .locks-table {
   flex: 1 1 auto;

@@ -244,7 +244,7 @@ public class StudentServiceImpl extends ServiceImpl<StudentMapper, Student> impl
 
         Long selectionCount = selectionMapper.selectCount(Wrappers.<CourseSelection>lambdaQuery()
                 .eq(CourseSelection::getStudentId, id)
-                .eq(CourseSelection::getStatus, Constants.SELECTION_SELECTED));
+                .in(CourseSelection::getStatus, Constants.SELECTION_SELECTED, Constants.SELECTION_FINISHED));
         if (selectionCount != null && selectionCount > 0) {
             throw new BusinessException(ResultCode.OPERATION_FORBIDDEN,
                     "该学生仍有 " + selectionCount + " 条有效选课记录，无法删除");

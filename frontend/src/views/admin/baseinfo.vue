@@ -597,6 +597,11 @@ async function handleBatchDeleteRoom() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 页签占满视口，激活面板内部纵向排列：工具栏固定 + 表格撑满 + 分页贴底 */
 .base-tabs {
   flex: 1;

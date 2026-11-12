@@ -103,17 +103,17 @@ public class TeacherCourseController {
         return Result.success(message, preview);
     }
 
-    @Operation(summary = "课程学生名单（分页）")
+    @Operation(summary = "课程学生名单（分页）",
+        description = "仅返回当前在册学生：已退选学生不出现在名单中，名单内学生即视为已选课")
     @GetMapping("/courses/{courseId}/students")
     public Result<PageResult<CourseSelection>> courseStudents(
             @PathVariable Long courseId,
             @RequestParam(defaultValue = "1") Long pageNum,
             @RequestParam(defaultValue = "50") Long pageSize,
             @RequestParam(required = false) String keyword,
-            @RequestParam(required = false) Integer status,
             @RequestParam(required = false) Boolean scoreEntered) {
         return Result.success(selectionService.pageCourseStudents(
-            courseId, pageNum, pageSize, keyword, status, scoreEntered));
+            courseId, pageNum, pageSize, keyword, scoreEntered));
     }
 
     @Operation(summary = "查询课程名单（选课记录）")

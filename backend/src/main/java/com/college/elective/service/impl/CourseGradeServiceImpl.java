@@ -218,7 +218,13 @@ public class CourseGradeServiceImpl extends ServiceImpl<CourseGradeMapper, Cours
             saveOrUpdate(grade);
             // 7. 这里不回写 course_selection.score：
             //    草稿成绩对学生不可见，也不应因「已录分」提前锁定退课；
-            //    总评统一在 publishGrades 发布时回写
+            //    总评统一在 publishGrades 发布时回写。
+            //    同时清理历史版本遗留的草稿分数，保证「选课分数 = 已发布总评」这一不变量
+            if (selection.getScore() != null) {
+                selectionMapper.update(null, Wrappers.<CourseSelection>lambdaUpdate()
+                    .eq(CourseSelection::getId, selection.getId())
+                    .set(CourseSelection::getScore, null));
+            }
         }
         log.info("[成绩录入] 成功 courseId={}, 明细数={}, operatorId={}",
             courseId, dto.getItems().size(), operatorId);

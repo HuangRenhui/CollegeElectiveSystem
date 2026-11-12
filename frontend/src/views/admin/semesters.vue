@@ -351,6 +351,11 @@ async function handleBatchDelete() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 .search-bar__spacer {
   flex: 1;
 }

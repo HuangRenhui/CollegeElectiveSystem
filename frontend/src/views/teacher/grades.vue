@@ -14,7 +14,10 @@
               <el-button link class="grade-header__back" @click="$router.push('/teacher/workbench')">
                 <el-icon><ArrowLeft /></el-icon>返回
               </el-button>
-              <span class="grade-header__name">{{ course.courseName || '成绩录入' }}</span>
+              <!-- 课程名过长时省略显示，悬停查看完整名称 -->
+              <el-tooltip :content="course.courseName || '成绩录入'" placement="top" :show-after="300">
+                <span class="grade-header__name">{{ course.courseName || '成绩录入' }}</span>
+              </el-tooltip>
               <el-tag v-if="course.courseCode" size="small">{{ course.courseCode }}</el-tag>
               <el-tag type="info" effect="plain" size="small">{{ course.credit }} 学分</el-tag>
             </div>
@@ -683,6 +686,11 @@ async function openChangeLogs() {
 </script>
 
 <style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+
 /* 头部留出呼吸感：加宽内边距与行间距，两行之间用分隔线断开 */
 .main-card {
   :deep(.el-card__header) {
@@ -699,18 +707,24 @@ async function openChangeLogs() {
   flex-direction: column;
   gap: 12px;
 
+  /*
+   * 头部固定为两行：课程信息 + 操作按钮同行，统计 + 筛选同行。
+   * 原先允许换行，窗口稍窄时按钮会掉到第三行，导致同一页面在不同宽度下
+   * 呈现两种样式；这里改为不换行，由课程名省略来吸收宽度差。
+   */
   &__row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
+    gap: 12px;
+    flex-wrap: nowrap;
   }
 
   /* 第二行（统计 + 筛选）与主操作行之间留白并加分隔线 */
   &__row--sub {
     padding-top: 12px;
     border-top: 1px solid var(--el-border-color-lighter);
+    flex-wrap: nowrap;
   }
 
   &__course,
@@ -720,8 +734,32 @@ async function openChangeLogs() {
     display: flex;
     align-items: center;
     gap: 10px;
-    flex-wrap: wrap;
     min-width: 0;
+  }
+
+  /* 课程信息可压缩，课程名过长时省略，保证按钮组始终留在第一行 */
+  &__course {
+    flex: 1 1 auto;
+    overflow: hidden;
+    flex-wrap: nowrap;
+
+    :deep(.el-tag),
+    .grade-header__back {
+      flex-shrink: 0;
+    }
+  }
+
+  &__stats {
+    flex: 1 1 auto;
+    flex-wrap: nowrap;
+    overflow: hidden;
+  }
+
+  /* 操作按钮与筛选工具保持完整尺寸，不参与压缩 */
+  &__actions,
+  &__tools {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
 
   &__back {
@@ -730,8 +768,11 @@ async function openChangeLogs() {
   }
 
   &__name {
+    min-width: 0;
+    overflow: hidden;
     font-size: 15px;
     font-weight: 600;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 

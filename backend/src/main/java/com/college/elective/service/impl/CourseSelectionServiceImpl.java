@@ -291,16 +291,16 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
      * @param pageNum  页码
      * @param pageSize 每页条数
      * @param keyword  学号/姓名模糊匹配，为空不过滤
-     * @param status   选课状态，为空不过滤
      * @param scoreEntered 成绩是否已录入，为空不过滤
+     * @return 分页选课记录（仅当前在册学生，已退选不展示）
      */
     @Override
     public PageResult<CourseSelection> pageCourseStudents(Long courseId, Long pageNum, Long pageSize,
-                                                          String keyword, Integer status, Boolean scoreEntered) {
+                                                          String keyword, Boolean scoreEntered) {
         checkCourseAccess(courseId);
         IPage<CourseSelection> page = baseMapper.selectCourseStudents(
             new Page<>(Pages.pageNum(pageNum), Pages.pageSize(pageSize)),
-            courseId, keyword, status, scoreEntered);
+            courseId, keyword, scoreEntered);
         return PageResult.of(page);
     }
 
@@ -438,7 +438,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
     }
 
     /**
-     * 重算课程已选人数：以 {@code course_selection} 中 {@code status = 1} 的记录数为准。
+     * 重算课程已选人数：以 {@code course_selection} 中在册记录（{@code status IN (1, 2)}）数为准。
      *
      * <p><b>为什么仍需这个兜底</b>：抽签落库、退选、教务代选都会同步 {@code selected_count}，
      * 但任何一次异常中断、人工改库都可能留下偏差；余量完全由该字段推导，
@@ -459,7 +459,7 @@ public class CourseSelectionServiceImpl extends ServiceImpl<CourseSelectionMappe
         }
         List<Long> courseIds = courses.stream().map(Course::getId).toList();
 
-        // 2. 一次批量查出全部课程的有效选课记录（SQL 已限定 status = 1、deleted = 0）
+        // 2. 一次批量查出全部课程的在册选课记录（SQL 已限定 status IN (1, 2)、deleted = 0）
         Map<Long, Integer> realCountByCourse = new HashMap<>();
         for (CourseSelection selection : baseMapper.selectValidSelectionsByCourseIds(courseIds)) {
             realCountByCourse.merge(selection.getCourseId(), 1, Integer::sum);

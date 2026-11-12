@@ -33,6 +33,7 @@
         border
         scrollbar-always-on
         height="calc(100vh - 310px)"
+        :cell-style="{ textAlign: 'center' }"
         @selection-change="handleSelectionChange"
       >
         <el-table-column type="selection" width="45" fixed="left" />
@@ -107,7 +108,12 @@
           </el-col>
           <el-col :span="8">
             <el-form-item label="目标角色" prop="targetRole">
-              <el-select v-model="form.targetRole" style="width: 100%">
+              <!-- 选课类公告只面向学生，角色由类型联动锁定 -->
+              <el-select
+                v-model="form.targetRole"
+                style="width: 100%"
+                :disabled="form.noticeType === 'SELECTION'"
+              >
                 <el-option v-for="item in TARGET_ROLE_OPTIONS" :key="item.value" v-bind="item" />
               </el-select>
             </el-form-item>
@@ -138,7 +144,7 @@
 </template>
 
 <script setup>
-import { onMounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import {
@@ -178,6 +184,16 @@ const rules = {
   title: [{ required: true, message: '请输入公告标题', trigger: 'blur' }],
   content: [{ required: true, message: '请输入公告内容', trigger: 'blur' }]
 }
+
+// 选课类公告只面向学生：切换类型时联动目标角色（角色选择框同时置灰）
+watch(
+  () => form.noticeType,
+  (type) => {
+    if (type === 'SELECTION') {
+      form.targetRole = 'STUDENT'
+    }
+  }
+)
 
 onMounted(loadData)
 
@@ -231,6 +247,10 @@ function openForm(row) {
       topFlag: 0,
       status: 1
     })
+  }
+  // 编辑历史数据时同样收敛：选课公告一律仅学生可见
+  if (form.noticeType === 'SELECTION') {
+    form.targetRole = 'STUDENT'
   }
 }
 
@@ -306,3 +326,10 @@ async function handleBatchDelete() {
   loadData()
 }
 </script>
+
+<style lang="scss" scoped>
+/* 列表数据统一居中 */
+:deep(.el-table .cell) {
+  text-align: center;
+}
+</style>
