@@ -54,6 +54,8 @@ scheduling, grading, course evaluation, notices and academic statistics. It focu
 ## Screenshots
 
 > All images below are **actual runtime screenshots** (connected to a real database and Redis), not mockups.
+>
+> GIFs are **feature-flow demos recorded on an earlier build**; for the latest UI details, refer to the static screenshots and the current code.
 
 ### Demos
 
@@ -129,9 +131,9 @@ scheduling, grading, course evaluation, notices and academic statistics. It focu
 ## Current Status
 
 The framework, infrastructure and all business modules are complete. Both the **enrollment** module
-(11 methods, including admin-assisted enrollment) and the **grade** module (6 methods, including input,
-publishing and revoking) are **fully implemented**. Their controllers inject services directly and are
-ready for integration testing.
+(17 methods, including admin-assisted enrollment, queue throttling and count sync) and the **grade** module
+(9 methods, including input, publishing, revoking, single-grade correction and import) are **fully implemented**.
+Their controllers inject services directly and are ready for integration testing.
 
 | Module | Status | Notes |
 | --- | --- | --- |
@@ -140,8 +142,8 @@ ready for integration testing.
 | Student / Teacher Management | ✅ Ready | Profile and account management, admin-assisted enrollment |
 | Base Info / Semester / Notice / Log | ✅ Ready | Full academic administration |
 | **Enrollment** | ✅ **Ready** | Enroll / withdraw (Redis Lua reservation + cache refill + DB rollback), course browsing, conflict pre-check, my selections, cache preload, count sync, admin-assisted enrollment |
-| **Grade** | ✅ **Ready** | Grade page, input sheet, report & GPA statistics, batch input, publishing and revoking |
-| **Course Evaluation** | ✅ **Ready** | Student submission, teacher view, admin moderation & statistics |
+| **Grade** | ✅ **Ready** | Grade page, input sheet, report & GPA statistics, batch input, publishing/revoking, single-grade correction with audit trail, Excel import/export |
+| **Course Evaluation** | ✅ **Ready** | Evaluation window, review-before-view, student submission, teacher view, admin moderation & statistics |
 | **Student Mini Program** | ✅ **Ready** | Evaluation, timetable and grade queries (native WeChat Mini Program) |
 
 > The **Course Evaluation** module (student rating of teaching) is fully implemented across
@@ -163,8 +165,11 @@ ready for integration testing.
 - **Cache preloading & refill** — one-click cache preloading, plus `SETNX` lock + spin-wait refill when a capacity key is missing, avoiding a burst of "cache not ready" failures on the first enrollment day.
 - **Consistency fallback** — a job runs every 5 minutes, comparing DB counts, Redis capacity and the Redis selected-student set, and fixes any drift it finds.
 - **Credit limit control** — enforces a per-semester total credit cap.
+- **Evaluation window & review-before-view** — semesters can define evaluation start/end (unset = unrestricted); students must submit their own review before viewing peers' details, and course reviews open only after the window ends.
+- **Grade publish/revoke/correction trail** — whole-course revoke and single-grade correction are separated; corrections record before/after scores, reason and operator.
+- **Excel import/export & batch operations** — template-based import for courses, students, teachers, departments, majors and classrooms; exported files can be re-imported; lists support batch enable/disable, delete and password reset with per-row failure reasons.
 - **JWT stateless authentication** — tokens stored in a Redis whitelist for server-side revocation and sliding renewal.
-- **Login protection** — consecutive failure lockout, bcrypt password hashing, forced re-login after password change.
+- **Login protection** — dual-dimension (account + source IP) failure counters and temporary lockout, bcrypt password hashing, forced re-login after password change, admin-side lock inspection and release.
 - **Course evaluation (teaching rating)** — four-dimension scoring with anonymous protection, moderation flow and statistics.
 - **Full academic administration** — departments, majors, classrooms, semesters, courses, notices and logs.
 - **Operation log auditing** — annotation-driven `@OperationLog` with AOP and async persistence.
@@ -501,9 +506,9 @@ Use the **Authorize** button and paste the `token` returned by the login API to 
 | 401 | Unauthenticated / token expired |
 | 403 | Forbidden |
 | 2001-2009 | User & permission errors |
-| 3001-3012 | Course & enrollment errors |
+| 3001-3012, 3019 | Course & enrollment errors (3019: finished course cannot be re-added) |
 | 4001-4004 | Grade errors |
-| 5001-5005 | System & data errors |
+| 5001-5006 | System & data errors (5005: current semester unset, 5006: concurrent modification) |
 | 6001-6006 | Course evaluation errors (6006: evaluation window closed) |
 | 7001-7006 | WeChat mini program errors |
 
@@ -667,6 +672,5 @@ Released under the [MIT License](./LICENSE).
 - [API Reference](./docs/接口文档.md)
 - [Deployment Guide](./docs/部署运维.md)
 - [Development Guide](./docs/开发指南.md)
-- [Changelog](./docs/更新日志.md)
 - [Mini Program README](./miniprogram/README.md)
 - [中文文档](./README.md)
