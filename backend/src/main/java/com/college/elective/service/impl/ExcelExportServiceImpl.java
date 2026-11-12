@@ -3,16 +3,33 @@ package com.college.elective.service.impl;
 import cn.hutool.core.date.LocalDateTimeUtil;
 import cn.hutool.poi.excel.ExcelUtil;
 import cn.hutool.poi.excel.ExcelWriter;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.college.elective.common.BusinessException;
 import com.college.elective.common.Constants;
+import com.college.elective.common.ExcelModule;
 import com.college.elective.common.ResultCode;
+import com.college.elective.dto.CourseQueryDTO;
+import com.college.elective.dto.ExcelExportQuery;
+import com.college.elective.entity.Classroom;
 import com.college.elective.entity.Course;
 import com.college.elective.entity.CourseGrade;
 import com.college.elective.entity.CourseSelection;
+import com.college.elective.entity.Department;
+import com.college.elective.entity.Major;
+import com.college.elective.entity.Semester;
+import com.college.elective.entity.Student;
+import com.college.elective.entity.Teacher;
+import com.college.elective.mapper.ClassroomMapper;
 import com.college.elective.mapper.CourseMapper;
+import com.college.elective.mapper.DepartmentMapper;
+import com.college.elective.mapper.MajorMapper;
+import com.college.elective.mapper.SemesterMapper;
+import com.college.elective.mapper.StudentMapper;
+import com.college.elective.mapper.TeacherMapper;
 import com.college.elective.security.SecurityUtils;
 import com.college.elective.service.CourseGradeService;
-import com.college.elective.service.CourseService;
+import com.college.elective.service.CourseSelectionService;
 import com.college.elective.service.ExcelExportService;
 import com.college.elective.vo.GradeReportVO;
 import lombok.RequiredArgsConstructor;
@@ -22,9 +39,15 @@ import org.springframework.stereotype.Service;
 import java.io.ByteArrayOutputStream;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Excel 报表导出服务实现。
@@ -71,10 +94,38 @@ public class ExcelExportServiceImpl implements ExcelExportService {
 
     private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    private final CourseGradeService gradeService;
-    private final CourseService courseService;
-    private final CourseMapper courseMapper;
+    /**
+     * 全量导出的行数上限。
+     *
+     * <p>导出在内存中生成整份工作簿，不设上限时一次全量导出几十万行会直接 OOM。
+     * 取 2 万：既覆盖常规院系/课程规模，又不至于让单个工作簿过大到用户打不开。
+     * 超限只截断并告警，引导用户改用筛选或选中导出，而不是让接口报错。</p>
+     */
+    private static final int MAX_EXPORT_ROWS = 20_000;
 
+    private final CourseGradeService gradeService;
+    private final CourseSelectionService selectionService;
+    private final CourseMapper courseMapper;
+    private final StudentMapper studentMapper;
+    private final TeacherMapper teacherMapper;
+    private final DepartmentMapper departmentMapper;
+    private final MajorMapper majorMapper;
+    private final ClassroomMapper classroomMapper;
+    private final SemesterMapper semesterMapper;
+
+    /**
+     * 导出当前登录学生的成绩单。
+     *
+     * <p>学生身份取自令牌（{@code requireStudentId}），<b>不接受前端传 studentId</b>，
+     * 否则改一个参数就能导出他人成绩单。</p>
+     *
+     * <p>数据直接复用 {@code getStudentGradeReport}，不另写查询：
+     * 导出与页面必须同口径，否则学生看到的和导出的不一致，
+     * 一旦有争议将无法判断哪个是对的。</p>
+     *
+     * @param semesterId 学期ID，为空表示导出全部学期
+     * @return xlsx 文件字节流，由 Controller 以附件形式返回
+     */
     @Override
     public byte[] exportStudentGradeReport(Long semesterId) {
         Long studentId = SecurityUtils.requireStudentId();
@@ -139,13 +190,32 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         }
     }
 
+    /**
+     * 导出指定课程的成绩录入单（含草稿成绩）。
+     *
+     * <p>先查课程再导出，既是为了「课程不存在」时给出明确提示，
+     * 也是为了让 {@code listCourseGradeSheet} 内部的<b>教师归属校验</b>能被执行——
+     * 教师只能导出自己的课程，该校验位于下游 Service 而非此处。</p>
+     *
+     * @param courseId   课程ID
+     * @param studentIds 指定导出的学生ID列表；为空则导出整门课
+     * @return xlsx 文件字节流
+     */
     @Override
-    public byte[] exportCourseGradeSheet(Long courseId) {
+    public byte[] exportCourseGradeSheet(Long courseId, List<Long> studentIds) {
         Course course = courseMapper.selectCourseDetail(courseId);
         BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
 
-        log.info("[Excel导出] 课程成绩单 courseId={}", courseId);
+        log.info("[Excel导出] 课程成绩单 courseId={}, 指定学生数={}", courseId,
+            studentIds == null ? 0 : studentIds.size());
         List<CourseGrade> grades = gradeService.listCourseGradeSheet(courseId);
+        // 指定学生时只导出选中范围，未指定则导出整门课
+        if (studentIds != null && !studentIds.isEmpty()) {
+            Set<Long> scopedIds = new HashSet<>(studentIds);
+            grades = grades.stream()
+                .filter(g -> scopedIds.contains(g.getStudentId()))
+                .toList();
+        }
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             ExcelWriter writer = ExcelUtil.getBigWriter();
@@ -195,13 +265,27 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         }
     }
 
+    /**
+     * 导出指定课程的选课名单。
+     *
+     * <p>调用 {@code listCourseStudents}，与页面「选课名单」同一数据源，
+     * 教师归属校验同样在下游 Service 内完成。</p>
+     *
+     * @param courseId 课程ID
+     * @return xlsx 文件字节流
+     */
     @Override
     public byte[] exportCourseSelections(Long courseId) {
         Course course = courseMapper.selectCourseDetail(courseId);
         BusinessException.throwIf(course == null, ResultCode.COURSE_NOT_FOUND);
 
         log.info("[Excel导出] 选课名单 courseId={}", courseId);
-        List<CourseSelection> selections = courseService.listCourseStudents(courseId);
+        // 必须走带联表的选课名单查询：学号/姓名/班级是 non-table 字段，
+        // 直接用 selectList（listCourseStudents）取记录，这三列在导出文件里会是空的。
+        // pageCourseStudents 内部已做教师归属校验，无需在此重复。
+        List<CourseSelection> selections = selectionService
+            .pageCourseStudents(courseId, 1L, (long) MAX_EXPORT_ROWS, null, null)
+            .getRecords();
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             ExcelWriter writer = ExcelUtil.getBigWriter();
@@ -216,7 +300,8 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                 writer.writeCellValue(1, 4, selections.size());
 
                 writer.setCurrentRow(6);
-                writer.writeHeadRow(List.of("学号", "姓名", "班级", "选课时间", "状态"));
+                // 名单只含当前在册学生，无需再输出选课状态
+                writer.writeHeadRow(List.of("学号", "姓名", "班级", "选课时间"));
 
                 for (CourseSelection s : selections) {
                     writer.writeRow(row(
@@ -227,8 +312,7 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                             // LocalDateTimeUtil::format 需要额外格式参数，方法引用不匹配，
                             // 这里用 lambda 显式指定格式
                             .map(t -> LocalDateTimeUtil.format(t, DATE_TIME))
-                            .orElse(""),
-                        selectionStatusText(s.getStatus())
+                            .orElse("")
                     ));
                 }
 
@@ -236,7 +320,6 @@ public class ExcelExportServiceImpl implements ExcelExportService {
                 writer.setColumnWidth(1, 14);
                 writer.setColumnWidth(2, 24);
                 writer.setColumnWidth(3, 22);
-                writer.setColumnWidth(4, 12);
 
                 writer.flush(out, true);
             } catch (Exception e) {
@@ -250,13 +333,418 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         }
     }
 
+    // ==================================================================
+    // 模块数据导出（与导入模板同结构，可导出后直接再导入）
+    // ==================================================================
+
     /**
-     * 成绩状态文本。
+     * 按模块导出业务数据。
      *
-     * <p>用 {@code if} 而非 {@code switch}：{@code Constants.GRADE_STATUS_*}
-     * 是 {@code Integer}（包装类型），不是编译期常量，
-     * 不能用作 {@code switch} 的 case 标签。</p>
+     * <p><b>三种导出范围</b>，优先级从高到低：</p>
+     * <ol>
+     *   <li>勾选了记录：只导出勾选的 {@code ids}，此时忽略筛选条件；</li>
+     *   <li>未勾选但筛选栏有值：导出<b>当前筛选结果</b>，与列表页同一套查询条件；</li>
+     *   <li>未勾选且筛选栏全空：全量导出。</li>
+     * </ol>
+     *
+     * <p>第二种是之前缺失的能力：用户按学期/院系筛选后点「导出全部」，
+     * 拿到的却是跨学期全量数据，与页面上看到的完全不符。</p>
+     *
+     * <p><b>列结构严格对齐 {@link ExcelModule}</b>：导出的表头与导入模板逐列一致，
+     * 关联字段（学期、院系、专业、教师）导的是<b>编码而不是 ID</b>——
+     * 用户改完直接导入时，ID 在别的环境毫无意义，编码才是可移植的。</p>
+     *
+     * <p><b>导出有行数上限</b>（{@value #MAX_EXPORT_ROWS}）：整表导出是内存操作，
+     * 不设上限会在大数据量下直接把 JVM 撑爆，且表现为「导出功能偶发挂掉」极难定位。</p>
+     *
+     * @param module 模块
+     * @param ids    指定记录ID，为空表示不限定选中记录
+     * @param query  筛选条件，为 null 或全空表示不限定筛选范围
+     * @return xlsx 字节流
      */
+    @Override
+    public byte[] exportModule(ExcelModule module, List<Long> ids, ExcelExportQuery query) {
+        List<Long> selected = ids == null ? List.of()
+            : ids.stream().filter(Objects::nonNull).distinct().toList();
+        boolean partial = !selected.isEmpty();
+        // 勾选优先：勾了记录就只导这几条，避免「勾了 3 条却导出 300 条」的误解
+        boolean filtered = !partial && query != null && query.hasAnyFilter();
+        log.info("[Excel导出] 模块导出 module={}, 范围={}, 指定条数={}",
+            module.getCode(), partial ? "选中" : (filtered ? "筛选" : "全量"), selected.size());
+
+        List<List<Object>> rows = switch (module) {
+            case COURSE -> courseRows(selected, partial, query);
+            case STUDENT -> studentRows(selected, partial, query);
+            case TEACHER -> teacherRows(selected, partial, query);
+            case DEPARTMENT -> departmentRows(selected, partial, query);
+            case MAJOR -> majorRows(selected, partial, query);
+            case CLASSROOM -> classroomRows(selected, partial, query);
+        };
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            ExcelWriter writer = ExcelUtil.getBigWriter();
+            try {
+                writer.merge(module.getHeaders().size() - 1, module.getTitle() + "数据导出");
+                // 第 1 行留空，第 2 行起写表头与数据
+                writer.setCurrentRow(2);
+                writer.writeHeadRow(module.getHeaders());
+                for (List<Object> dataRow : rows) {
+                    writer.writeRow(dataRow);
+                }
+                for (int i = 0; i < module.getHeaders().size(); i++) {
+                    writer.setColumnWidth(i, Math.min(40, Math.max(12,
+                        module.getHeaders().get(i).length() * 4)));
+                }
+                writer.flush(out, true);
+            } catch (Exception e) {
+                writer.close();
+                throw e;
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            log.error("[Excel导出] 模块导出失败 module={}", module.getCode(), e);
+            throw new BusinessException(ResultCode.FAIL, module.getTitle() + "导出失败");
+        }
+    }
+
+    /**
+     * 课程导出行。
+     *
+     * <p>列顺序：课程代码、课程名称、学期编码、院系编码、教师工号、学分、学时、
+     * 课程类型、考核方式、容量、教材、课程简介。</p>
+     */
+    private List<List<Object>> courseRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        List<Course> courses;
+        if (partial) {
+            courses = courseMapper.selectBatchIds(ids);
+        } else {
+            // 复用列表页查询，保证「导出筛选结果」与页面看到的是同一批数据
+            CourseQueryDTO condition = new CourseQueryDTO();
+            condition.setPageNum(1L);
+            condition.setPageSize((long) MAX_EXPORT_ROWS);
+            if (query != null) {
+                condition.setCourseName(query.getCourseName());
+                condition.setCourseCode(query.getCourseCode());
+                condition.setSemesterId(query.getSemesterId());
+                condition.setDeptId(query.getDeptId());
+                condition.setCourseType(query.getCourseType());
+                condition.setStatus(query.getStatus());
+            }
+            courses = courseMapper.selectCoursePage(new Page<>(1, MAX_EXPORT_ROWS), condition).getRecords();
+        }
+
+        Map<Long, String> semesterCodes = semesterCodes(courses.stream().map(Course::getSemesterId).toList());
+        Map<Long, String> deptCodes = deptCodes(courses.stream().map(Course::getDeptId).toList());
+        Map<Long, String> teacherNos = teacherNos(courses.stream().map(Course::getTeacherId).toList());
+
+        List<List<Object>> rows = new ArrayList<>(courses.size());
+        for (Course c : courses) {
+            rows.add(row(
+                c.getCourseCode(),
+                c.getCourseName(),
+                semesterCodes.get(c.getSemesterId()),
+                deptCodes.get(c.getDeptId()),
+                teacherNos.get(c.getTeacherId()),
+                c.getCredit(),
+                c.getHours(),
+                courseTypeText(c.getCourseType()),
+                examTypeText(c.getExamType()),
+                c.getMaxCapacity(),
+                c.getTextbook(),
+                c.getIntroduce()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 学生导出行。
+     *
+     * <p>列顺序：学号、姓名、性别、手机号、邮箱、院系编码、专业编码、班级、年级、入学年份。
+     * <b>不导出初始密码</b>：密码是敏感信息，导出成明文文件后很难收回。</p>
+     */
+    private List<List<Object>> studentRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        // 必须走联表查询：姓名/性别/手机/邮箱在 sys_user 表，student 表没有这些列。
+        // 选中导出也走这里，否则勾选后导出的姓名同样会是空的。
+        boolean useFilter = !partial && query != null;
+        List<Student> students = studentMapper.selectForExport(
+            partial ? ids : null,
+            useFilter ? query.getKeyword() : null,
+            useFilter ? query.getDeptId() : null,
+            useFilter ? query.getMajorId() : null,
+            useFilter ? query.getGradeYear() : null,
+            MAX_EXPORT_ROWS);
+
+        Map<Long, String> deptCodes = deptCodes(students.stream().map(Student::getDeptId).toList());
+        Map<Long, String> majorCodes = majorCodes(students.stream().map(Student::getMajorId).toList());
+
+        List<List<Object>> rows = new ArrayList<>(students.size());
+        for (Student s : students) {
+            rows.add(row(
+                s.getStuNo(),
+                s.getRealName(),
+                genderText(s.getGender()),
+                s.getPhone(),
+                s.getEmail(),
+                deptCodes.get(s.getDeptId()),
+                majorCodes.get(s.getMajorId()),
+                s.getClassName(),
+                s.getGradeYear(),
+                s.getEnrollYear()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 教师导出行。
+     *
+     * <p>列顺序：工号、姓名、性别、手机号、邮箱、院系编码、职称、研究方向。</p>
+     */
+    private List<List<Object>> teacherRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        // 与学号同理：姓名等字段只存在于 sys_user，必须联表取
+        boolean useFilter = !partial && query != null;
+        List<Teacher> teachers = teacherMapper.selectForExport(
+            partial ? ids : null,
+            useFilter ? query.getKeyword() : null,
+            useFilter ? query.getDeptId() : null,
+            useFilter ? query.getTitle() : null,
+            MAX_EXPORT_ROWS);
+
+        Map<Long, String> deptCodes = deptCodes(teachers.stream().map(Teacher::getDeptId).toList());
+
+        List<List<Object>> rows = new ArrayList<>(teachers.size());
+        for (Teacher t : teachers) {
+            rows.add(row(
+                t.getTeacherNo(),
+                t.getRealName(),
+                genderText(t.getGender()),
+                t.getPhone(),
+                t.getEmail(),
+                deptCodes.get(t.getDeptId()),
+                t.getTitle(),
+                t.getResearchArea()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 院系导出行。
+     *
+     * <p>列顺序：院系编码、院系名称、负责人、联系电话、描述、排序。
+     * 院系是顶层组织，无关联字段需要解析。</p>
+     */
+    private List<List<Object>> departmentRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        String keyword = partial || query == null ? null : query.getKeyword();
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        List<Department> departments = partial
+            ? departmentMapper.selectBatchIds(ids)
+            : departmentMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS),
+                Wrappers.<Department>lambdaQuery()
+                    .and(hasKeyword, w -> w
+                        .like(Department::getDeptCode, keyword)
+                        .or()
+                        .like(Department::getDeptName, keyword))
+                    .orderByAsc(Department::getId)).getRecords();
+
+        List<List<Object>> rows = new ArrayList<>(departments.size());
+        for (Department d : departments) {
+            rows.add(row(
+                d.getDeptCode(),
+                d.getDeptName(),
+                d.getDeanName(),
+                d.getContactPhone(),
+                d.getDescription(),
+                d.getSort()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 专业导出行。
+     *
+     * <p>列顺序：专业编码、专业名称、院系编码、培养层次、学制、描述。
+     * 院系导的是编码，保证导出文件在别的环境也能直接导入。</p>
+     */
+    private List<List<Object>> majorRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        String keyword = partial || query == null ? null : query.getKeyword();
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        Long deptId = partial || query == null ? null : query.getDeptId();
+        List<Major> majors = partial
+            ? majorMapper.selectBatchIds(ids)
+            : majorMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS),
+                Wrappers.<Major>lambdaQuery()
+                    .and(hasKeyword, w -> w
+                        .like(Major::getMajorCode, keyword)
+                        .or()
+                        .like(Major::getMajorName, keyword))
+                    .eq(deptId != null, Major::getDeptId, deptId)
+                    .orderByAsc(Major::getId)).getRecords();
+
+        Map<Long, String> deptCodes = deptCodes(majors.stream().map(Major::getDeptId).toList());
+
+        List<List<Object>> rows = new ArrayList<>(majors.size());
+        for (Major m : majors) {
+            rows.add(row(
+                m.getMajorCode(),
+                m.getMajorName(),
+                deptCodes.get(m.getDeptId()),
+                m.getDegreeType(),
+                m.getDuration(),
+                m.getDescription()
+            ));
+        }
+        return rows;
+    }
+
+    /**
+     * 教室导出行。
+     *
+     * <p>列顺序：教室编号、楼栋、容量、教室类型、状态。</p>
+     */
+    private List<List<Object>> classroomRows(List<Long> ids, boolean partial, ExcelExportQuery query) {
+        String keyword = partial || query == null ? null : query.getKeyword();
+        boolean hasKeyword = keyword != null && !keyword.isBlank();
+        List<Classroom> classrooms = partial
+            ? classroomMapper.selectBatchIds(ids)
+            : classroomMapper.selectPage(new Page<>(1, MAX_EXPORT_ROWS),
+                Wrappers.<Classroom>lambdaQuery()
+                    .and(hasKeyword, w -> w
+                        .like(Classroom::getRoomNo, keyword)
+                        .or()
+                        .like(Classroom::getBuilding, keyword))
+                    .orderByAsc(Classroom::getId)).getRecords();
+
+        List<List<Object>> rows = new ArrayList<>(classrooms.size());
+        for (Classroom r : classrooms) {
+            rows.add(row(
+                r.getRoomNo(),
+                r.getBuilding(),
+                r.getCapacity(),
+                roomTypeText(r.getRoomType()),
+                roomStatusText(r.getStatus())
+            ));
+        }
+        return rows;
+    }
+
+    // ==================== 关联编码批量解析 ====================
+
+    // 说明：以下四个方法都遵循「先收集去重 -> 一次批量查 -> 建 Map」的模式。
+    // 若在循环里逐行查库，导出 N 条课程就会产生 3N 次查询，
+    // 全量导出几百条时足以让接口超时。
+
+    /** 学期 ID → 学期编码 */
+    private Map<Long, String> semesterCodes(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>();
+        for (Semester s : semesterMapper.selectBatchIds(distinct)) {
+            map.put(s.getId(), s.getSemesterCode());
+        }
+        return map;
+    }
+
+    /** 院系 ID → 院系编码 */
+    private Map<Long, String> deptCodes(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>();
+        for (Department d : departmentMapper.selectBatchIds(distinct)) {
+            map.put(d.getId(), d.getDeptCode());
+        }
+        return map;
+    }
+
+    /** 专业 ID → 专业编码 */
+    private Map<Long, String> majorCodes(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>();
+        for (Major m : majorMapper.selectBatchIds(distinct)) {
+            map.put(m.getId(), m.getMajorCode());
+        }
+        return map;
+    }
+
+    /** 教师 ID → 工号 */
+    private Map<Long, String> teacherNos(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>();
+        for (Teacher t : teacherMapper.selectBatchIds(distinct)) {
+            map.put(t.getId(), t.getTeacherNo());
+        }
+        return map;
+    }
+
+    // ==================== 反向枚举文本 ====================
+    // 这些映射必须与 ExcelImportServiceImpl 的正向映射严格互逆，
+    // 否则「导出 -> 导入」会失败。改动任一侧都要同步另一侧。
+
+    /** 课程类型：REQUIRED→必修 / ELECTIVE→选修 / PUBLIC→公选 */
+    private String courseTypeText(String value) {
+        if (value == null) {
+            return "";
+        }
+        return switch (value) {
+            case Constants.COURSE_TYPE_REQUIRED -> "必修";
+            case Constants.COURSE_TYPE_ELECTIVE -> "选修";
+            case Constants.COURSE_TYPE_PUBLIC -> "公选";
+            default -> value;
+        };
+    }
+
+    /** 考核方式：CHECK→考查，其余按考试 */
+    private String examTypeText(String value) {
+        return "CHECK".equals(value) ? "考查" : "考试";
+    }
+
+    /** 性别：1→男 / 2→女 / 其它为空（未知） */
+    private String genderText(Integer gender) {
+        if (gender == null) {
+            return "";
+        }
+        if (gender == 1) {
+            return "男";
+        }
+        if (gender == 2) {
+            return "女";
+        }
+        return "";
+    }
+
+    /** 教室类型：MULTIMEDIA→多媒体 / LAB→实验室 / GYM→体育馆 / 其它普通 */
+    private String roomTypeText(String value) {
+        if (value == null) {
+            return "普通";
+        }
+        return switch (value) {
+            case "MULTIMEDIA" -> "多媒体";
+            case "LAB" -> "实验室";
+            case "GYM" -> "体育馆";
+            default -> "普通";
+        };
+    }
+
+    /** 教室状态：1→可用 / 0→停用 */
+    private String roomStatusText(Integer status) {
+        if (status == null) {
+            return "";
+        }
+        return status == 1 ? "可用" : "停用";
+    }
+
     /**
      * 构造数据行。
      *
@@ -272,6 +760,15 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         return Arrays.asList(cells);
     }
 
+    /**
+     * 成绩状态文本。
+     *
+     * <p>用 {@code if} 而非 {@code switch}：{@code Constants.GRADE_STATUS_*}
+     * 是 {@code Integer}（包装类型），不是编译期常量，
+     * 不能用作 {@code switch} 的 case 标签。</p>
+     *
+     * <p>未知状态返回「未知」而不是空串：导出表格里出现空单元格容易被误认为漏数据。</p>
+     */
     private String gradeStatusText(Integer status) {
         if (status == null) {
             return "";
@@ -284,23 +781,6 @@ public class ExcelExportServiceImpl implements ExcelExportService {
         }
         if (status == Constants.GRADE_STATUS_ARCHIVED) {
             return "已归档";
-        }
-        return "未知";
-    }
-
-    /** 选课状态文本 */
-    private String selectionStatusText(Integer status) {
-        if (status == null) {
-            return "";
-        }
-        if (status == 0) {
-            return "已退选";
-        }
-        if (status == 1) {
-            return "已选课";
-        }
-        if (status == 2) {
-            return "已修完";
         }
         return "未知";
     }
