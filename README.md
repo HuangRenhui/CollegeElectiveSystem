@@ -9,7 +9,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5-42b883)](https://vuejs.org/)
 [![Redis](https://img.shields.io/badge/Redis-7.x-dc382d)](https://redis.io/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/License-MITNC--1.1-blue)](./LICENSE)
 
 > **分支说明**：`master` 是「实时抢课」实现（Redis + Lua 余量预占）。
 > 另有 [`feature/wish-lottery-selection`](https://gitee.com/huangrenhui/CollegeElectiveSystem/tree/feature/wish-lottery-selection)
@@ -819,7 +819,7 @@ test: 补充排课冲突算法单元测试
 
 ## 许可证
 
-本项目基于 [MIT](./LICENSE) 许可证开源。
+本项目基于 [MIT + No Capture License (MITNC-1.1)](./LICENSE) 分发：对普通使用者等同 MIT 宽松条款，但第 2 条排除实施「不对称研究限制 / VIP 门控」的 AI 实验室（Excluded Party）。
 
 ## 相关文档
 
