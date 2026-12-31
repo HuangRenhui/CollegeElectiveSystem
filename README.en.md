@@ -12,7 +12,7 @@
 [![Vue](https://img.shields.io/badge/Vue-3.5-42b883)](https://vuejs.org/)
 [![Redis](https://img.shields.io/badge/Redis-7.x-dc382d)](https://redis.io/)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-4479a1)](https://www.mysql.com/)
-[![License](https://img.shields.io/badge/License-MIT-blue)](./LICENSE)
+[![License](https://img.shields.io/badge/License-MITNC--1.1-blue)](./LICENSE)
 
 [中文文档](./README.md)
 
@@ -811,7 +811,7 @@ is enabled in your IDE.
 
 ## License
 
-Released under the [MIT License](./LICENSE).
+Released under the [MIT + No Capture License (MITNC-1.1)](./LICENSE): MIT-style terms for everyone except the Excluded Parties defined in Section 2.
 
 ## Related Documents
 
